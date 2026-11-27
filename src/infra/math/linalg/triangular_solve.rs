@@ -2,9 +2,7 @@ use crate::infra::math::vec_ops::{vec_dot, vec_scaled_add_inplace};
 use crate::shared::numeric::ScalarType;
 
 /// Solve `U·x = b` in place, where `U` is the upper triangle of the
-/// row-major `m × m`, "solve U*x = b, t upper triangular"
-///
-/// Returns `false` when a diagonal entry of `U` is exactly zero
+/// row-major `m × m`, "solve U*x = b, U upper triangular"
 pub(crate) fn solve_upper_triangular(
     u: &[ScalarType],
     m: usize,
@@ -32,10 +30,7 @@ pub(crate) fn solve_upper_triangular(
 }
 
 /// Solve `U'·x = b` in place, where `U` is the upper triangle of the
-/// row-major `m × m`, "solve trans(U)*x = b, t upper triangular"
-/// `U'` is lower triangular.
-///
-/// Returns `false` when a diagonal entry of `U` is exactly zero.
+/// row-major `m × m`, "solve trans(U)*x = b, `U'` is lower triangular"
 pub(crate) fn solve_upper_triangular_transpose(
     u: &[ScalarType],
     m: usize,
@@ -52,7 +47,6 @@ pub(crate) fn solve_upper_triangular_transpose(
     }
 
     // 2. Solve U'x = b
-
     for j in 0..k {
         let xj = b[j] / u[j * m + j];
         b[j] = xj;
