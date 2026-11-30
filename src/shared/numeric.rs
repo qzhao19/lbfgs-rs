@@ -1,9 +1,9 @@
 // Compile time precision selection
-#[cfg(feature = "f32")]
-pub type ScalarType = f32;
-
 #[cfg(feature = "f64")]
 pub type ScalarType = f64;
+
+#[cfg(all(feature = "f32", not(feature = "f64")))]
+pub type ScalarType = f32;
 
 #[cfg(all(feature = "f32", feature = "f64"))]
 compile_error!(
