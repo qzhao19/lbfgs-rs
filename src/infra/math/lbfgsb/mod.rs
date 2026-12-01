@@ -1,5 +1,4 @@
-pub mod cauchy;
-pub mod middle_mat;
+pub mod bounds;
 
 #[cfg(test)]
 mod tests;
