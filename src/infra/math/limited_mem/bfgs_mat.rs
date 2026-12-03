@@ -39,34 +39,9 @@ pub(crate) struct LimitedMemBfgsMat {
     end: usize,
     /// Number of currently stored pairs (`col`).
     bound: usize,
-
-    // ── Compact-representation derived state (L-BFGS-B only) ──
-    /// `S'Y`, `m × m` **row-major** in **logical order** (`sy`):
-    /// entry `(j, k)` at `sy[(j-1)*m + (k-1)]` belongs to the `j`-th oldest
-    /// s-vector and the `k`-th oldest y-vector, `j, k ∈ 1..=col`
-    pub sy: Vec<ScalarType>,
-    /// Upper triangle holds `J'`, the Cholesky factor of
-    /// `T = theta*S'S + L*D^{-1}*L'` (eq. 2.26 in Byrd-Lu-Nocedal-Zhu),
-    /// `m × m` **row-major** (`wt`). Produced by `formt` (pending),
-    /// consumed by `bmv`
-    pub wt: Vec<ScalarType>,
-    /// Scaling factor `B_0 = theta*I` (`theta`, initial 1; set by
-    /// `matupd` to `y'y / y's`)
-    pub theta: ScalarType,
-    /// Upper triangle holds the factor `R` of the indefinite subspace
-    /// matrix, `K = R'·E·R` with `E = diag(-I, I)` (Fortran `wn`),
-    /// `2m × 2m` **row-major**. Produced by `formk`, consumed by `subsm`.
-    pub wn: Vec<ScalarType>,
-    /// Inner-product cache `[Y'ZZ'Y  L_a'+R_z'; L_a+R_z  S'AA'S]` (lower
-    /// triangle only), updated incrementally by `formk` across iterations
-    /// (Fortran `wn1`; passed as `snd` from `mainlb`), `2m × 2m`
-    /// **row-major**.
-    pub wn1: Vec<ScalarType>,
 }
 
 impl LimitedMemBfgsMat {
-    /// Allocate zeroed storage with the `mainlb` start-up state:
-    /// empty ring (`col = 0`, `head = 1`) and `theta = 1`
     pub fn new(capacity: usize, dim: usize) -> Self {
         Self {
             history: std::iter::repeat_with(|| LimitedMemCorrHistory::initialize(dim))
@@ -76,19 +51,13 @@ impl LimitedMemBfgsMat {
             dim,
             end: 0,
             bound: 0,
-            sy: vec![0.0; capacity * capacity],
-            wt: vec![0.0; capacity * capacity],
-            theta: 1.0,
-            wn: vec![0.0; 4 * capacity * capacity],
-            wn1: vec![0.0; 4 * capacity * capacity],
         }
     }
 
     /// Push one correction pair into the ring buffer, storing `ys = s'y`
     ///
     /// The plain L-BFGS driver calls this directly after each accepted
-    /// step. The L-BFGS-B driver will reach it through `matupd` (pending),
-    /// which additionally maintains `sy`/`ss`/`theta`
+    /// step.
     pub fn update(&mut self, s: &[ScalarType], y: &[ScalarType]) {
         debug_assert_eq!(s.len(), self.dim, "s length mismatch");
         debug_assert_eq!(y.len(), self.dim, "y length mismatch");
@@ -102,44 +71,6 @@ impl LimitedMemBfgsMat {
         if self.bound < self.capacity {
             self.bound += 1;
         }
-    }
-
-    /// Number of correction pairs currently stored (`col`)
-    pub fn col(&self) -> usize {
-        self.bound
-    }
-
-    /// **1-based** ring position of the oldest stored pair
-    pub fn head(&self) -> usize {
-        if self.bound == self.capacity {
-            self.end + 1
-        } else {
-            1
-        }
-    }
-
-    /// `ws(i, j)`: component `i` (1-based) of the s-vector stored
-    /// at 1-based ring position `j` (must be one of `head .. head + col`)
-    #[inline]
-    pub fn ws(&self, i: usize, j: usize) -> ScalarType {
-        debug_assert!(i >= 1 && i <= self.dim, "ws: variable index out of range");
-        debug_assert!(
-            j >= 1 && j <= self.capacity,
-            "ws: ring position out of range"
-        );
-        self.history[j - 1].s[i - 1]
-    }
-
-    /// `wy(i, j)`: component `i` (1-based) of the y-vector stored
-    /// at 1-based ring position `j`
-    #[inline]
-    pub fn wy(&self, i: usize, j: usize) -> ScalarType {
-        debug_assert!(i >= 1 && i <= self.dim, "wy: variable index out of range");
-        debug_assert!(
-            j >= 1 && j <= self.capacity,
-            "wy: ring position out of range"
-        );
-        self.history[j - 1].y[i - 1]
     }
 
     /// In-place two-loop recursion: `v <- H * v`
