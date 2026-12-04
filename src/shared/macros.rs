@@ -1,5 +1,3 @@
-// ── SIMD dispatch macros ──
-
 macro_rules! simd_dispatch_stmt {
     ($call_dbl:ident, $call_f32:ident, $ansi:expr $(, $arg:expr)*) => {
         #[cfg(all(
