@@ -45,3 +45,18 @@ impl Bound {
         }
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BoundaryState {
+    /// Whether projecting the initial point changed at least one component
+    pub projected: bool,
+
+    /// Whether any variable has a bound
+    pub constrained: bool,
+
+    /// Whether every variable has both lower and upper bounds
+    pub fully_boxed: bool,
+
+    /// Number of components at or beyond a bound on entry
+    pub at_bound_count: usize,
+}
