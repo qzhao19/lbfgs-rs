@@ -46,17 +46,21 @@ impl Bound {
     }
 }
 
+/// Bound state of one variable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct BoundaryState {
-    /// Whether projecting the initial point changed at least one component
-    pub projected: bool,
+pub(crate) enum VariableState {
+    FreeBounded,
+    FreeUnbounded,
+    FreeZeroGradient,
+    AtLowerBound,
+    AtUpperBound,
+    Fixed,
+}
 
-    /// Whether any variable has a bound
-    pub constrained: bool,
-
-    /// Whether every variable has both lower and upper bounds
-    pub fully_boxed: bool,
-
-    /// Number of components at or beyond a bound on entry
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BoundState {
+    pub initial_point_projected: bool,
+    pub has_any_bounds: bool,
+    pub all_vars_boxed: bool,
     pub at_bound_count: usize,
 }
