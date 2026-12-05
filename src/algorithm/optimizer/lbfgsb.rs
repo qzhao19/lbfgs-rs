@@ -5,7 +5,7 @@ use crate::algorithm::loss::logistic::LogLoss;
 use crate::algorithm::loss::loss::LossFunc;
 use crate::infra::data::dataset::Dataset;
 use crate::infra::math::bfgs_mat::LimitedMemBfgsMat;
-use crate::infra::math::bounds::Bound;
+use crate::infra::math::bounds::{Bound, BoundState, VariableState};
 use crate::shared::exception::{LbfgsError, LbfgsStatus};
 use crate::shared::numeric::ScalarType;
 use crate::shared::parameter::{LbfgsParams, LineSearchPolicy, LossType};
@@ -35,6 +35,76 @@ impl LBFGSB {
             w_opt: Vec::new(),
             loss_history: Vec::new(),
             callback: None,
+        }
+    }
+
+    fn project_initial_point_and_init_states(
+        bounds: &[Bound],
+        x: &mut [ScalarType],
+        state: &mut [VariableState],
+    ) -> BoundState {
+        let n = x.len();
+        let mut init_point_proj = false;
+        let mut has_any_bounds = false;
+        let mut all_vars_boxed = true;
+        let mut at_bound_count = 0;
+
+        //  Project the initial point onto the feasible set
+        for i in 0..n {
+            let bound = &bounds[i];
+
+            if let Some(lower) = bound.lower {
+                if x[i] <= lower {
+                    if x[i] < lower {
+                        x[i] = lower;
+                        init_point_proj = true;
+                    }
+                    at_bound_count += 1;
+                    continue;
+                }
+            }
+
+            if let Some(upper) = bound.upper {
+                if x[i] >= upper {
+                    if x[i] > upper {
+                        x[i] = upper;
+                        init_point_proj = true;
+                    }
+                    at_bound_count += 1;
+                }
+            }
+        }
+
+        // Initialize per-variable states and bound flags
+        for i in 0..n {
+            let bound = &bounds[i];
+
+            match (bound.lower, bound.upper) {
+                (None, None) => {
+                    all_vars_boxed = false;
+                    state[i] = VariableState::FreeUnbounded;
+                }
+                (Some(_), None) | (None, Some(_)) => {
+                    has_any_bounds = true;
+                    all_vars_boxed = false;
+                    state[i] = VariableState::FreeBounded;
+                }
+                (Some(lower), Some(upper)) => {
+                    has_any_bounds = true;
+                    state[i] = if upper - lower <= 0.0 {
+                        VariableState::Fixed
+                    } else {
+                        VariableState::FreeBounded
+                    }
+                }
+            }
+        }
+
+        BoundState {
+            initial_point_projected: init_point_proj,
+            has_any_bounds,
+            all_vars_boxed,
+            at_bound_count,
         }
     }
 
