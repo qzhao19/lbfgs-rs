@@ -40,6 +40,27 @@ pub(crate) fn generalized_cauchy_point(
     c: &mut [ScalarType],
     work: &mut CauchyWorkspace,
 ) {
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BreakpointSummary {
+    breakpoint_count: usize,
+    /// Start of the free-variable tail in `CauchyWorkspace::order`.
+    /// Free moving variables occupy `order[free_start..n]`.
+    free_start: usize,
+    min_breakpoint_pos: Option<usize>,
+    path_bounded: bool,
+}
+
+/// Classify variables, initialize the projected-gradient direction, and
+/// construct finite breakpoints
+fn initialize_breakpoints_and_states(
+    bounds: &[Bound],
+    x: &[ScalarType],
+    g: &[ScalarType],
+    state: &mut [VariableState],
+    work: &mut CauchyWorkspace,
+) -> BreakpointSummary {
     let n = x.len();
 
     let mut breakpoint_count = 0usize;
@@ -56,15 +77,18 @@ pub(crate) fn generalized_cauchy_point(
             state[i],
             VariableState::Fixed | VariableState::FreeUnbounded
         ) {
-            let at_lower = bound.lower.map_or(false, |lb| x[i] <= lb);
-            let at_upper = bound.upper.map_or(false, |ub| x[i] >= ub);
+            let at_lower = bound.lower.map_or(false, |lower| x[i] <= lower);
+            let at_upper = bound.upper.map_or(false, |upper| x[i] >= upper);
 
             state[i] = VariableState::FreeBounded;
-
-            if at_lower && neg_g <= 0.0 {
-                state[i] = VariableState::AtLowerBound;
-            } else if at_upper && neg_g >= 0.0 {
-                state[i] = VariableState::AtUpperBound;
+            if at_lower {
+                if neg_g <= 0.0 {
+                    state[i] = VariableState::AtLowerBound;
+                }
+            } else if at_upper {
+                if neg_g >= 0.0 {
+                    state[i] = VariableState::AtUpperBound;
+                }
             } else if neg_g == 0.0 {
                 state[i] = VariableState::FreeZeroGradient;
             }
@@ -80,11 +104,10 @@ pub(crate) fn generalized_cauchy_point(
 
         work.direction[i] = neg_g;
 
-        // Checkpoint exists only in the descent directon
         let breakpoint = if neg_g < 0.0 {
-            bound.lower.map(|lb| (x[i] - lb) / (-neg_g))
+            bound.lower.map(|lower| (x[i] - lower) / (-neg_g))
         } else if neg_g > 0.0 {
-            bound.upper.map(|ub| (ub - x[i]) / neg_g)
+            bound.upper.map(|upper| (upper - x[i]) / neg_g)
         } else {
             None
         };
@@ -93,10 +116,9 @@ pub(crate) fn generalized_cauchy_point(
             Some(value) => {
                 let position = breakpoint_count;
 
-                //  Breakpoints and their coordinate indices
+                // Breakpoints and coordinate indices share compact positions
                 work.breakpoints[position] = value;
                 work.order[position] = i;
-
                 if min_breakpoint_pos.map_or(true, |min_pos| value < work.breakpoints[min_pos]) {
                     min_breakpoint_pos = Some(position);
                 }
@@ -104,7 +126,7 @@ pub(crate) fn generalized_cauchy_point(
                 breakpoint_count += 1;
             }
             None => {
-                // No boundary
+                // No bound
                 free_start -= 1;
                 work.order[free_start] = i;
 
@@ -113,5 +135,12 @@ pub(crate) fn generalized_cauchy_point(
                 }
             }
         }
+    }
+
+    BreakpointSummary {
+        breakpoint_count,
+        free_start,
+        min_breakpoint_pos,
+        path_bounded,
     }
 }
