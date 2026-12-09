@@ -52,7 +52,7 @@ impl Optimizer for LBFGS {
         let mut x: Vec<ScalarType> = self.x0.clone();
 
         // Limited-memory BFGS matrix (two-loop H·v via apply_hv)
-        let mut hessian = LimitedMemBfgsMat::new(mem_size, n_features);
+        let mut hessian = LimitedMemBfgsMat::<false>::new(mem_size, n_features);
 
         // Define intermediate variables: previous x, gradient, previous gradient, directions
         let mut xp: Vec<ScalarType> = vec![0.0; n_features];
