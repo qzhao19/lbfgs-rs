@@ -1,17 +1,14 @@
 use crate::infra::math::vec_ops::{vec_dot, vec_scale_inplace, vec_scaled_add_inplace};
 use crate::shared::numeric::ScalarType;
 
-/// One slot of the limited-memory correction history: a single (s, y) pair
-/// - `s = x_{k+1} - x_k`,
-/// - `y = g_{k+1} - g_k`
-/// - `ys = s'y` its curvature scalar
+/// One slot of the limited-memory correction history: single (s, y) pair
+/// - Displacement vector: `s = x_{k+1} - x_k`,
+/// - Gradient difference: `y = g_{k+1} - g_k`
+/// - Curvature scalar: `ys = s'y` its curvature scalar
 #[derive(Clone, Debug)]
 pub(crate) struct LimitedMemCorrHistory {
-    /// Displacement vector
     pub s: Vec<ScalarType>,
-    /// Gradient difference vector
     pub y: Vec<ScalarType>,
-    /// Curvature `s'y`
     pub ys: ScalarType,
 }
 
@@ -25,23 +22,30 @@ impl LimitedMemCorrHistory {
     }
 }
 
-/// The limited-memory BFGS matrix in one place: correction-pair ring buffer
-/// plus the compact-representation state required by L-BFGS-B
-/// (`B = theta*I - W*M^{-1}*W'` with `W = [Y, theta*S]`
-pub(crate) struct LimitedMemBfgsMat {
-    /// Ring buffer of correction-pair slots (`ws`/`wy` columns).
+/// The limited-memory BFGS matrix:
+///     - correction-pair ring buffer
+///     - plus the compact-representation state required
+pub(crate) struct LimitedMemBfgsMat<const LBFGSB: bool> {
+    // Ring buffer of correction-pair slots
     history: Vec<LimitedMemCorrHistory>,
-    /// Ring-buffer capacity (the "m" in L-BFGS / L-BFGS-B).
+
+    // Ring-buffer capacity
     pub capacity: usize,
-    /// Dimension of every stored vector `s` and `y` (= `n_features`).
+
+    // Dimension of every stored vector `s` and `y`
     pub dim: usize,
-    /// Write cursor: 0-based slot where the next [`update`] will store.
+
+    // 0-based slot where the next [`update`] will store
     end: usize,
-    /// Number of currently stored pairs (`col`).
+
+    // Number of currently stored pairs
     bound: usize,
+
+    // Hessian scaling: B0 = theta * I
+    theta: ScalarType,
 }
 
-impl LimitedMemBfgsMat {
+impl<const LBFGSB: bool> LimitedMemBfgsMat<LBFGSB> {
     pub fn new(capacity: usize, dim: usize) -> Self {
         Self {
             history: std::iter::repeat_with(|| LimitedMemCorrHistory::initialize(dim))
@@ -51,6 +55,7 @@ impl LimitedMemBfgsMat {
             dim,
             end: 0,
             bound: 0,
+            theta: 1.0,
         }
     }
 
@@ -62,15 +67,17 @@ impl LimitedMemBfgsMat {
         debug_assert_eq!(s.len(), self.dim, "s length mismatch");
         debug_assert_eq!(y.len(), self.dim, "y length mismatch");
 
-        let lm_slot: &mut LimitedMemCorrHistory = &mut self.history[self.end];
-        lm_slot.s.copy_from_slice(s);
-        lm_slot.y.copy_from_slice(y);
-        lm_slot.ys = vec_dot(s, y);
+        let slot = &mut self.history[self.end];
+        slot.s.copy_from_slice(s);
+        slot.y.copy_from_slice(y);
+        slot.ys = vec_dot(s, y);
 
         self.end = (self.end + 1) % self.capacity;
         if self.bound < self.capacity {
             self.bound += 1;
         }
+
+        if LBFGSB {}
     }
 
     /// In-place two-loop recursion: `v <- H * v`
@@ -83,11 +90,11 @@ impl LimitedMemBfgsMat {
         }
         debug_assert_eq!(d.len(), self.dim, "direction vector length mismatch");
 
-        let m: usize = self.capacity;
+        let m = self.capacity;
         let mut alpha: Vec<ScalarType> = vec![0.0; m];
 
         // j: index for traversing history information
-        let mut j: usize = self.end;
+        let mut j = self.end;
 
         // Forward pass
         for _ in 0..self.bound {
@@ -102,23 +109,41 @@ impl LimitedMemBfgsMat {
         }
 
         // H_0 = gamma * I, gamma = ys / yy
-        let latest: usize = (self.end + m - 1) % m;
-        let ys: ScalarType = self.history[latest].ys;
-        let yy: ScalarType = vec_dot(&self.history[latest].y, &self.history[latest].y);
-        let gamma: ScalarType = ys / yy;
+        let latest = (self.end + m - 1) % m;
+        let ys = self.history[latest].ys;
+        let yy = vec_dot(&self.history[latest].y, &self.history[latest].y);
+        let gamma = ys / yy;
         vec_scale_inplace(d, gamma);
 
         // Backward pass
         for _ in 0..self.bound {
             // beta_j = rho_{j} * y^{T}_{j} @ d_{j}, rho_{j} = 1/ys
-            let beta: ScalarType = vec_dot(&self.history[j].y, d) / self.history[j].ys;
+            let beta = vec_dot(&self.history[j].y, d) / self.history[j].ys;
 
             // gamma_{i+1} = gamma_{i} + (alpha_{j} - beta_{j}) * s_{j}
-            let coef: ScalarType = alpha[j] - beta;
+            let coef = alpha[j] - beta;
             vec_scaled_add_inplace(&self.history[j].s, coef, d);
 
             // starting the earliest history information to traverse backward
             j = (j + 1) % m;
         }
+    }
+
+    /// Compute out = W' * v, where W = [Y, theta * S]
+    pub(crate) fn apply_wtv(&self, v: &[ScalarType], out: &mut [ScalarType]) {}
+
+    #[inline]
+    pub(crate) fn num_corrections(&self) -> usize {
+        self.bound
+    }
+
+    #[inline]
+    pub(crate) fn theta(&self) -> ScalarType {
+        self.theta
+    }
+
+    #[inline]
+    fn head(&self) -> usize {
+        (self.end + self.capacity - self.bound) % self.capacity
     }
 }
