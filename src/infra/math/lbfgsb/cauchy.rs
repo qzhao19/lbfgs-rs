@@ -3,20 +3,12 @@ use super::bounds::{Bound, VariableState};
 use crate::infra::math::bfgs_mat::LimitedMemBfgsMat;
 use crate::shared::numeric::ScalarType;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct PathSearchState {
-    // Position of the smallest breakpoint in the breakpoint arrays
-    min_breakpoint_pos: Option<usize>,
-    // Whether the path is bounded along the current search direction
-    path_bounded: bool,
-}
-
 /// Generalized Cauchy point searcher.
 pub(crate) struct CauchySearch {
     // Finite breakpoint values
     breakpoints: Vec<ScalarType>,
 
-    // Variable index associated with each breakpoint
+    // Indices of variables that have a finite breakpoin
     breakpoint_var_indices: Vec<usize>,
 
     // Variables with no finite breakpoint along the current
@@ -47,7 +39,7 @@ impl CauchySearch {
     /// Compute the generalized Cauchy point
     pub(crate) fn generalized_cauchy_point(
         &mut self,
-        bfgs: &LimitedMemBfgsMat,
+        bfgs: &LimitedMemBfgsMat<true>,
         bounds: &[Bound],
         x: &[ScalarType],
         g: &[ScalarType],
@@ -56,7 +48,11 @@ impl CauchySearch {
         xcp: &mut [ScalarType],
         c: &mut [ScalarType],
     ) {
-        let breakpoint_summary = self.initialize_breakpoints_and_states(bounds, x, g, state);
+        //  1: classify variables and construct breakpoint
+        let path_bounded = self.initialize_breakpoints_and_states(bounds, x, g, state);
+
+        // 2: sort variables by ascending breakpoint value
+        self.sort_breakpoints();
     }
 
     fn initialize_breakpoints_and_states(
@@ -65,7 +61,7 @@ impl CauchySearch {
         x: &[ScalarType],
         g: &[ScalarType],
         state: &mut [VariableState],
-    ) -> PathSearchState {
+    ) -> bool {
         let n = x.len();
 
         self.breakpoint_var_indices.clear();
@@ -122,15 +118,9 @@ impl CauchySearch {
 
             match breakpoint {
                 Some(value) => {
-                    let position = self.breakpoint_var_indices.len();
-
-                    self.breakpoints[position] = value;
+                    // Store the breakpoint by variable index
+                    self.breakpoints[i] = value;
                     self.breakpoint_var_indices.push(i);
-
-                    if min_breakpoint_pos.map_or(true, |min_pos| value < self.breakpoints[min_pos])
-                    {
-                        min_breakpoint_pos = Some(position);
-                    }
                 }
                 None => {
                     self.free_path_var_indices.push(i);
@@ -142,9 +132,13 @@ impl CauchySearch {
             }
         }
 
-        PathSearchState {
-            min_breakpoint_pos,
-            path_bounded,
-        }
+        path_bounded
+    }
+
+    fn sort_breakpoints(&mut self) {
+        let breakpoints = &self.breakpoints;
+
+        self.breakpoint_var_indices
+            .sort_unstable_by(|&a, &b| breakpoints[a].total_cmp(&breakpoints[b]));
     }
 }
