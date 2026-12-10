@@ -130,7 +130,22 @@ impl<const LBFGSB: bool> LimitedMemBfgsMat<LBFGSB> {
     }
 
     /// Compute out = W' * v, where W = [Y, theta * S]
-    pub(crate) fn apply_wtv(&self, v: &[ScalarType], out: &mut [ScalarType]) {}
+    /// p_j     = y_(j)' v
+    /// p_{k+j} = θ s_(j)' v
+    pub(crate) fn apply_wtv(&self, v: &[ScalarType], out: &mut [ScalarType]) {
+        let k = self.bound;
+        if k == 0 {
+            return;
+        }
+
+        let head = self.head();
+        for j in 0..k {
+            let slot = &self.history[(head + j) % self.capacity];
+
+            out[j] = vec_dot(&slot.y, v);
+            out[j + k] = self.theta * vec_dot(&slot.s, v);
+        }
+    }
 
     #[inline]
     pub(crate) fn num_corrections(&self) -> usize {
