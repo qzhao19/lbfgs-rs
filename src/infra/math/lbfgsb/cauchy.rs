@@ -1,6 +1,7 @@
 use super::bounds::{Bound, VariableState};
 
 use crate::infra::math::bfgs_mat::LimitedMemBfgsMat;
+use crate::infra::math::vec_ops::vec_dot;
 use crate::shared::numeric::ScalarType;
 
 /// Generalized Cauchy point searcher.
@@ -48,11 +49,27 @@ impl CauchySearch {
         xcp: &mut [ScalarType],
         c: &mut [ScalarType],
     ) {
-        //  1: classify variables and construct breakpoint
+        // 1: classify variables and construct breakpoint
         let path_bounded = self.initialize_breakpoints_and_states(bounds, x, g, state);
 
         // 2: sort variables by ascending breakpoint value
         self.sort_breakpoints();
+
+        // 3: initialize quadratic-model derivatives
+        let c = bfgs.num_corrections();
+        let compact_len = 2 * c;
+        let theta = bfgs.theta();
+
+        let (fp, fpp) = {
+            let direction = &self.direction;
+            let p = &mut self.w_transpose_d[..compact_len];
+
+            // p = W`d
+            bfgs.apply_wtv(direction, p);
+
+            // fp = -d`d
+            let fp = -vec_dot(direction, direction);
+        };
     }
 
     fn initialize_breakpoints_and_states(
