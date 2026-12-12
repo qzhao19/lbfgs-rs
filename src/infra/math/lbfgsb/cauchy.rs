@@ -69,6 +69,16 @@ impl CauchySearch {
 
             // fp = -d`d
             let fp = -vec_dot(direction, direction);
+
+            let fpp = if c == 0 {
+                -theta * fp
+            } else {
+                let mp = &mut self.v[..compact_len];
+
+                -theta * fp
+            };
+
+            (fp, fpp)
         };
     }
 
