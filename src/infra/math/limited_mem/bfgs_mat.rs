@@ -6,10 +6,10 @@ use crate::shared::numeric::ScalarType;
 /// - Gradient difference: `y = g_{k+1} - g_k`
 /// - Curvature scalar: `ys = s'y` its curvature scalar
 #[derive(Clone, Debug)]
-pub(crate) struct LimitedMemCorrHistory {
-    pub s: Vec<ScalarType>,
-    pub y: Vec<ScalarType>,
-    pub ys: ScalarType,
+struct LimitedMemCorrHistory {
+    s: Vec<ScalarType>,
+    y: Vec<ScalarType>,
+    ys: ScalarType,
 }
 
 impl LimitedMemCorrHistory {
@@ -46,7 +46,7 @@ pub(crate) struct LimitedMemBfgsMat<const LBFGSB: bool> {
 }
 
 impl<const LBFGSB: bool> LimitedMemBfgsMat<LBFGSB> {
-    pub fn new(capacity: usize, dim: usize) -> Self {
+    pub(crate) fn new(capacity: usize, dim: usize) -> Self {
         Self {
             history: std::iter::repeat_with(|| LimitedMemCorrHistory::initialize(dim))
                 .take(capacity)
@@ -63,7 +63,7 @@ impl<const LBFGSB: bool> LimitedMemBfgsMat<LBFGSB> {
     ///
     /// The plain L-BFGS driver calls this directly after each accepted
     /// step.
-    pub fn update(&mut self, s: &[ScalarType], y: &[ScalarType]) {
+    pub(crate) fn update(&mut self, s: &[ScalarType], y: &[ScalarType]) {
         debug_assert_eq!(s.len(), self.dim, "s length mismatch");
         debug_assert_eq!(y.len(), self.dim, "y length mismatch");
 
@@ -84,7 +84,7 @@ impl<const LBFGSB: bool> LimitedMemBfgsMat<LBFGSB> {
     ///
     /// Traverses the pairs newest → oldest using the write cursor `end`,
     /// with `H_0 = gamma*I`, `gamma = ys/y'y` of the most recent pair
-    pub fn apply_hv(&self, d: &mut [ScalarType]) {
+    pub(crate) fn apply_hv(&self, d: &mut [ScalarType]) {
         if self.bound == 0 {
             return;
         }
