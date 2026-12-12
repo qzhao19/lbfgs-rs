@@ -30,10 +30,10 @@ pub(crate) struct LimitedMemBfgsMat<const LBFGSB: bool> {
     history: Vec<LimitedMemCorrHistory>,
 
     // Ring-buffer capacity
-    pub capacity: usize,
+    capacity: usize,
 
     // Dimension of every stored vector `s` and `y`
-    pub dim: usize,
+    dim: usize,
 
     // 0-based slot where the next [`update`] will store
     end: usize,
