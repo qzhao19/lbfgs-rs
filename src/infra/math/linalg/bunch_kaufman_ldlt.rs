@@ -21,9 +21,9 @@ pub(crate) struct BunchKaufmanLdlt {
     // Start offset in packed_lower_data of each column
     column_offsets: Vec<usize>,
 
-    // Block sizes of D in factorization order
+    // Sizes of the diagonal blocks of D, in factorization order
     // Each entry is either 1 or 2
-    pivot_block_size: Vec<usize>,
+    pivot_block_sizes: Vec<usize>,
 
     // Permutation pairs: applying `swap(x[p], x[q])` in order gives
     swap_sequence: Vec<(usize, usize)>,
@@ -39,17 +39,22 @@ impl BunchKaufmanLdlt {
             order: 0,
             packed_lower_data: Vec::new(),
             column_offsets: Vec::new(),
-            pivot_block_size: Vec::new(),
+            pivot_block_sizes: Vec::new(),
             swap_sequence: Vec::new(),
             is_factorized: false,
             status: DecompositionStatus::NotComputed,
         }
     }
 
+    #[inline]
+    fn coeff_index(&self, i: usize, j: usize) -> usize {
+        self.column_offsets[j] + (i - j)
+    }
+
     /// A[i, j], i >= j
     #[inline]
     fn coeff(&self, i: usize, j: usize) -> ScalarType {
-        self.packed_lower_data[self.column_offsets[j] + (i - j)]
+        self.packed_lower_data[self.coeff_index(i, j)]
     }
 
     /// A[i, i]
@@ -58,7 +63,7 @@ impl BunchKaufmanLdlt {
         self.packed_lower_data[self.column_offsets[i]]
     }
 
-    /// Copy mat - shift*I into the packed lower buffer,
+    /// Copy mat - shift*I into the packed lower-triangle buffer
     /// `mat` is row-major: A[i, j] = mat[i * n + j
     fn pack_triangular_with_shift(
         &mut self,
@@ -89,5 +94,82 @@ impl BunchKaufmanLdlt {
                 }
             }
         }
+    }
+
+    /// Interchange rows/columns k and r in the active reduced matrix
+    fn pivoting_1x1(&mut self, k: usize, r: usize) {
+        if k == r {
+            return;
+        }
+        let n = self.order;
+
+        // A[k][k] <-> A[r][r]
+        let kk = self.column_offsets[k];
+        let rr = self.column_offsets[r];
+        self.packed_lower_data.swap(kk, rr);
+
+        // A[(r+1):n, k] <-> A[(r+1):n, r]
+        for i in r + 1..n {
+            let a = self.coeff_index(i, k);
+            let b = self.coeff_index(i, r);
+            self.packed_lower_data.swap(a, b);
+        }
+
+        // A[(k+1):(r-1), k] <-> A[r, (k+1):(r-1)]
+        for j in k + 1..r {
+            let a = self.coeff_index(j, k);
+            let b = self.coeff_index(r, j);
+            self.packed_lower_data.swap(a, b);
+        }
+
+        self.swap_sequence.push((k, r));
+    }
+
+    /// Apply the two symmetric interchanges required by a 2x2 pivot
+    fn pivoting_2x2(&mut self, k: usize, r: usize, p: usize) {
+        self.pivoting_1x1(k, p);
+        self.pivoting_1x1(k + 1, r);
+
+        // A[k+1][k] <-> A[r][k]
+        let a = self.coeff_index(k + 1, k);
+        let b = self.coeff_index(r, k);
+        self.packed_lower_data.swap(a, b);
+    }
+
+    /// Interchange the already-computed L entries in columns `0..ncols`
+    fn interchange_rows(&mut self, r1: usize, r2: usize, ncols: usize) {
+        if r1 == r2 {
+            return;
+        }
+
+        for j in 0..ncols {
+            let a = self.coeff_index(r1, j);
+            let b = self.coeff_index(r2, j);
+            self.packed_lower_data.swap(a, b);
+        }
+    }
+
+    /// Find the largest off-diagonal magnitude in column k of the reduced
+    /// matrix and return `(lambda, row)`
+    fn find_lambda(&self, k: usize) -> (ScalarType, usize) {
+        debug_assert!(k + 1 < self.order);
+
+        let begin = self.column_offsets[k];
+        let end = self.column_offsets[k + 1];
+
+        // Start with A[k+1][k]
+        let mut row = k + 1;
+        let mut lambda = self.packed_lower_data[begin + 1].abs();
+
+        for i in begin + 2..end {
+            let magnitude = self.packed_lower_data[i + 1].abs();
+
+            if lambda < magnitude {
+                lambda = magnitude;
+                row = k + (i - begin);
+            }
+        }
+
+        (lambda, row)
     }
 }
