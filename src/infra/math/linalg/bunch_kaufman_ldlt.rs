@@ -64,7 +64,7 @@ impl BunchKaufmanLdlt {
     }
 
     /// Copy mat - shift*I into the packed lower-triangle buffer
-    /// `mat` is row-major: A[i, j] = mat[i * n + j
+    /// `mat` is row-major: A[i, j] = mat[i * n + j]
     fn pack_triangular_with_shift(
         &mut self,
         mat: &[ScalarType],
@@ -73,7 +73,7 @@ impl BunchKaufmanLdlt {
     ) {
         let n = self.order;
         match uplo {
-            // read A[i, j] for i >= j directly
+            // Lower matrix: A[i, j] for i >= j directly
             TriangularPart::Lower => {
                 for j in 0..n {
                     let begin = self.column_offsets[j];
@@ -83,7 +83,7 @@ impl BunchKaufmanLdlt {
                     self.packed_lower_data[begin] -= shift;
                 }
             }
-            // read A[i, j] for i <= j and store it as A[j, i] by symmetry
+            // Upper matrix: A[i, j] for i <= j and A[i][j] = A[j][i]
             TriangularPart::Upper => {
                 for j in 0..n {
                     let begin = self.column_offsets[j];
@@ -171,5 +171,66 @@ impl BunchKaufmanLdlt {
         }
 
         (lambda, row)
+    }
+
+    /// Find the largest off-diagonal magnitude in column r of the reduced
+    /// matrix and return `(sigma, row)`
+    fn find_sigma(&self, k: usize, r: usize) -> (ScalarType, usize) {
+        debug_assert!(k < r && r < self.order);
+
+        let mut row = k;
+        let mut sigma = -1.0;
+
+        // A[r+1][r], ..., A[n-1][r]
+        if r + 1 < self.order {
+            let (lambda, index) = self.find_lambda(r);
+            sigma = lambda;
+            row = index;
+        }
+
+        // A[k][r], ..., A[r-1][r] map to A[r][k], ..., A[r][r-1].
+        for j in k..r {
+            let magnitude = self.coeff(r, j).abs();
+
+            if sigma < magnitude {
+                sigma = magnitude;
+                row = j;
+            }
+        }
+
+        (sigma, row)
+    }
+
+    /// Select and apply a Bunch-Kaufman pivot.
+    fn select_and_apply_pivot(&mut self, k: usize, alpha: ScalarType) -> bool {
+        let (lambda, r) = self.find_lambda(k);
+
+        // If lambda == 0, no interchange is needed
+        if lambda > 0.0 {
+            let a_kk = self.diag(k).abs();
+
+            // If |A[k, k]| >= alpha * lambda, no need to interchange
+            if a_kk < lambda * alpha {
+                let (sigma, _) = self.find_sigma(k, r);
+
+                // If sigma * |A[k][k]| >= alpha * lambda^2, no need to interchange
+                if sigma * a_kk < alpha * lambda * lambda {
+                    if a_kk >= alpha * sigma {
+                        // 1x1 pivot after interchanging k and r
+                        self.pivoting_1x1(k, r);
+                        self.interchange_rows(k, r, k);
+                        return true;
+                    }
+
+                    // 2x2 interchange: p = k.
+                    self.pivoting_2x2(k, r, k);
+                    self.interchange_rows(k, k, k);
+                    self.interchange_rows(k + 1, r, k);
+                    return false;
+                }
+            }
+        }
+
+        true
     }
 }
