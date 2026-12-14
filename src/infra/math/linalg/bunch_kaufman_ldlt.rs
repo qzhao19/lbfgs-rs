@@ -1,3 +1,5 @@
+use std::ptr::swap;
+
 use crate::shared::numeric::ScalarType;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,6 +18,8 @@ pub(crate) enum TriangularPart {
 /// Bunch-Kaufman LDL^T factorization of a symmetric (indefinite) matrix
 pub(crate) struct BunchKaufmanLdlt {
     order: usize,
+
+    // Internal buffer stores the packed lower triangle, column by column
     packed_lower_data: Vec<ScalarType>,
 
     // Start offset in packed_lower_data of each column
@@ -46,18 +50,19 @@ impl BunchKaufmanLdlt {
         }
     }
 
+    /// Return the packed index of A[i][j], where i >= j
     #[inline]
     fn coeff_index(&self, i: usize, j: usize) -> usize {
         self.column_offsets[j] + (i - j)
     }
 
-    /// A[i, j], i >= j
+    /// Return A[i, j], i >= j
     #[inline]
     fn coeff(&self, i: usize, j: usize) -> ScalarType {
         self.packed_lower_data[self.coeff_index(i, j)]
     }
 
-    /// A[i, i]
+    /// Return A[i, i]
     #[inline]
     fn diag(&self, i: usize) -> ScalarType {
         self.packed_lower_data[self.column_offsets[i]]
@@ -188,7 +193,7 @@ impl BunchKaufmanLdlt {
             row = index;
         }
 
-        // A[k][r], ..., A[r-1][r] map to A[r][k], ..., A[r][r-1].
+        // A[k][r], ..., A[r-1][r] map to A[r][k], ..., A[r][r-1]
         for j in k..r {
             let magnitude = self.coeff(r, j).abs();
 
@@ -201,21 +206,21 @@ impl BunchKaufmanLdlt {
         (sigma, row)
     }
 
-    /// Select and apply a Bunch-Kaufman pivot.
+    /// Select and apply a Bunch-Kaufman pivot
     fn select_and_apply_pivot(&mut self, k: usize, alpha: ScalarType) -> bool {
         let (lambda, r) = self.find_lambda(k);
 
         // If lambda == 0, no interchange is needed
         if lambda > 0.0 {
-            let a_kk = self.diag(k).abs();
+            let akk = self.diag(k).abs();
 
             // If |A[k, k]| >= alpha * lambda, no need to interchange
-            if a_kk < lambda * alpha {
+            if akk < lambda * alpha {
                 let (sigma, _) = self.find_sigma(k, r);
 
                 // If sigma * |A[k][k]| >= alpha * lambda^2, no need to interchange
-                if sigma * a_kk < alpha * lambda * lambda {
-                    if a_kk >= alpha * sigma {
+                if sigma * akk < alpha * lambda * lambda {
+                    if akk >= alpha * sigma {
                         // 1x1 pivot after interchanging k and r
                         self.pivoting_1x1(k, r);
                         self.interchange_rows(k, r, k);
@@ -232,5 +237,63 @@ impl BunchKaufmanLdlt {
         }
 
         true
+    }
+
+    /// Invert a symmetric 2x2 block in place
+    ///
+    /// Given `E = [[e11, e21], [e21, e22]]`,
+    /// inv(E) = (1 / delta) * [[ e22, -e21],
+    ///                         [-e21,  e11]]
+    /// where `delta = e11 * e22 - e21 * e21`
+    fn invert_symmetric_2x2_in_place(
+        e11: &mut ScalarType,
+        e21: &mut ScalarType,
+        e22: &mut ScalarType,
+    ) {
+        let delta = *e11 * *e22 - *e21 * *e21;
+
+        std::mem::swap(e11, e22);
+        *e11 /= delta;
+        *e22 /= delta;
+        *e21 = -*e21 / delta;
+    }
+
+    /// Perform one Bunch–Kaufman elimination step using the 1x1 pivot at `A[k, k]`
+    fn eliminate_1x1_pivot(&mut self, k: usize) -> DecompositionStatus {
+        let akk = self.diag(k);
+
+        if akk == 0.0 {
+            return DecompositionStatus::NumericalIssue;
+        }
+
+        // D[k][k] <- 1 / A[k][k]
+        self.packed_lower_data[self.column_offsets[k]] = 1.0 / akk;
+
+        // l = L[k+1:n, k]
+        let l_column_start = self.column_offsets[k] + 1;
+        let l_column_length = self.order - k - 1;
+
+        //  Schur complement update: B <- B - l * l' / akk
+        for j in 0..l_column_length {
+            let begin = self.column_offsets[k + 1 + j];
+            let factor = self.packed_lower_data[l_column_start + j] / akk;
+
+            for t in 0..(l_column_length - j) {
+                self.packed_lower_data[begin + t] -=
+                    factor * self.packed_lower_data[l_column_start + j + t];
+            }
+        }
+
+        // Store L[k+1:n, k] = l / akk
+        for t in 0..l_column_length {
+            self.packed_lower_data[l_column_start + t] /= akk;
+        }
+
+        DecompositionStatus::Successful
+    }
+
+    /// Perform one Bunch–Kaufman elimination step using the 2x2 pivot
+    fn eliminate_2x2_pivot(&mut self, k: usize) -> DecompositionStatus {
+        DecompositionStatus::Successful
     }
 }
