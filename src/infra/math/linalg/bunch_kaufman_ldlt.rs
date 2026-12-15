@@ -1,5 +1,3 @@
-use std::ptr::swap;
-
 use crate::shared::numeric::ScalarType;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +46,44 @@ impl BunchKaufmanLdlt {
             is_factorized: false,
             status: DecompositionStatus::NotComputed,
         }
+    }
+
+    pub(crate) fn compute(
+        &mut self,
+        mat: &[ScalarType],
+        n: usize,
+        uplo: TriangularPart,
+        shift: ScalarType,
+    ) -> DecompositionStatus {
+        assert_eq!(mat.len(), n * n, "BunchKaufmanLdlt: matrix must be square");
+
+        self.order = n;
+        self.is_factorized = false;
+        self.status = DecompositionStatus::Successful;
+
+        self.pivot_block_sizes.clear();
+        self.swap_sequence.clear();
+
+        let packed_len = n * (n + 1) / 2;
+        self.packed_lower_data.clear();
+        self.packed_lower_data.resize(packed_len, 0.0);
+
+        DecompositionStatus::Successful
+    }
+
+    pub(crate) fn solve_inplace(&self, x: &mut [ScalarType]) {
+        assert!(
+            self.is_factorized,
+            "BunchKaufmanLdlt: need to call compute() first"
+        );
+        assert_eq!(x.len(), self.order, "BunchKaufmanLdlt: rhs length mismatch");
+    }
+
+    /// Solve `A * x = b` and return a newly allocated solution vector.
+    pub(crate) fn solve(&self, b: &[ScalarType]) -> Vec<ScalarType> {
+        let mut x = b.to_vec();
+        self.solve_inplace(&mut x);
+        x
     }
 
     /// Return the packed index of A[i][j], where i >= j
@@ -270,23 +306,26 @@ impl BunchKaufmanLdlt {
         self.packed_lower_data[self.column_offsets[k]] = 1.0 / akk;
 
         // l = L[k+1:n, k]
-        let l_column_start = self.column_offsets[k] + 1;
-        let l_column_length = self.order - k - 1;
+        // Packed offset of l in packed_lower_data
+        let l_offset = self.column_offsets[k] + 1;
+
+        // Dimension of the vector l
+        let l_dim = self.order - k - 1;
 
         //  Schur complement update: B <- B - l * l' / akk
-        for j in 0..l_column_length {
-            let begin = self.column_offsets[k + 1 + j];
-            let factor = self.packed_lower_data[l_column_start + j] / akk;
+        for j in 0..l_dim {
+            let schur_column_offset = self.column_offsets[k + 1 + j];
+            let factor = self.packed_lower_data[l_offset + j] / akk;
 
-            for t in 0..(l_column_length - j) {
-                self.packed_lower_data[begin + t] -=
-                    factor * self.packed_lower_data[l_column_start + j + t];
+            for t in 0..(l_dim - j) {
+                self.packed_lower_data[schur_column_offset + t] -=
+                    factor * self.packed_lower_data[l_offset + j + t];
             }
         }
 
         // Store L[k+1:n, k] = l / akk
-        for t in 0..l_column_length {
-            self.packed_lower_data[l_column_start + t] /= akk;
+        for t in 0..l_dim {
+            self.packed_lower_data[l_offset + t] /= akk;
         }
 
         DecompositionStatus::Successful
@@ -294,6 +333,60 @@ impl BunchKaufmanLdlt {
 
     /// Perform one Bunch–Kaufman elimination step using the 2x2 pivot
     fn eliminate_2x2_pivot(&mut self, k: usize) -> DecompositionStatus {
+        // E = [e11 e21]
+        //     [e21 e22]
+        let i11 = self.coeff_index(k, k);
+        let i21 = self.coeff_index(k + 1, k);
+        let i22 = self.coeff_index(k + 1, k + 1);
+
+        let mut e11 = self.packed_lower_data[i11];
+        let mut e21 = self.packed_lower_data[i21];
+        let mut e22 = self.packed_lower_data[i22];
+
+        if e11 * e22 - e21 * e21 == 0.0 {
+            return DecompositionStatus::NumericalIssue;
+        }
+
+        // in-place store D^{-1} in the diagonal bloc
+        Self::invert_symmetric_2x2_in_place(&mut e11, &mut e21, &mut e22);
+        self.packed_lower_data[i11] = e11;
+        self.packed_lower_data[i21] = e21;
+        self.packed_lower_data[i22] = e22;
+
+        // Define l1 and l2: two columns of L below 2x2 pivot
+        let l1_offset = self.column_offsets[k] + 2;
+        let l2_offset = self.column_offsets[k + 1] + 1;
+        let l_dim = self.order - k - 2;
+
+        // X = l * inv(E)
+        let mut x = vec![0.0; 2 * l_dim];
+
+        for t in 0..l_dim {
+            let l1 = self.packed_lower_data[l1_offset + t];
+            let l2 = self.packed_lower_data[l2_offset + t];
+
+            x[t] = l1 * e11 + l2 * e21;
+            x[l_dim + t] = l1 * e21 + l2 * e22;
+        }
+
+        // B <- B - l * inv(E) * l' = B - X * l'
+        for j in 0..l_dim {
+            let schur_column_offset = self.column_offsets[k + 2 + j];
+            let l1j = self.packed_lower_data[l1_offset + j];
+            let l2j = self.packed_lower_data[l2_offset + j];
+
+            for t in 0..(l_dim - j) {
+                self.packed_lower_data[schur_column_offset + t] -=
+                    x[j + t] * l1j + x[l_dim + j + t] * l2j;
+            }
+        }
+
+        // Store the updated L columns.
+        for t in 0..l_dim {
+            self.packed_lower_data[l1_offset + t] = x[t];
+            self.packed_lower_data[l2_offset + t] = x[l_dim + t];
+        }
+
         DecompositionStatus::Successful
     }
 }
