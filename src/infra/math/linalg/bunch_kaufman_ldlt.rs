@@ -48,6 +48,7 @@ impl BunchKaufmanLdlt {
         }
     }
 
+    /// Factorize `mat - shift * I
     pub(crate) fn compute(
         &mut self,
         mat: &[ScalarType],
@@ -64,19 +65,88 @@ impl BunchKaufmanLdlt {
         self.pivot_block_sizes.clear();
         self.swap_sequence.clear();
 
+        // Initialize packed lower matrix data
         let packed_len = n * (n + 1) / 2;
         self.packed_lower_data.clear();
         self.packed_lower_data.resize(packed_len, 0.0);
 
-        DecompositionStatus::Successful
+        // Initialize column offset: offset(j) = j * (2 * n - j + 1) / 2
+        self.column_offsets.clear();
+        self.column_offsets
+            .extend((0..n).map(|j| (2 * n - j + 1) / 2));
+
+        self.pack_triangular_with_shift(mat, uplo, shift);
+
+        // Bunch-Kaufman pivot threshold: (1.0 + sqrt(17.0)) / 8.0
+        let alpha = ((1.0 + 17.0f64.sqrt()) / 8.0) as ScalarType;
+
+        let mut k = 0usize;
+
+        while k + 1 < n {
+            let is_1x1 = self.select_and_apply_pivot(k, alpha);
+
+            if is_1x1 {
+                self.pivot_block_sizes.push(1);
+                self.status = self.eliminate_1x1_pivot(k);
+            } else {
+                self.pivot_block_sizes.push(2);
+                self.status = self.eliminate_2x2_pivot(k);
+
+                k += 1;
+            }
+
+            if self.status != DecompositionStatus::Successful {
+                break;
+            }
+
+            k += 1;
+        }
+
+        if self.status == DecompositionStatus::Successful && n > 0 && k == n - 1 {
+            self.pivot_block_sizes.push(1);
+
+            let akk = self.diag(k);
+            if akk == 0.0 {
+                self.status = DecompositionStatus::NumericalIssue;
+            }
+
+            // Store D^{-1}; this is also the value needed by later solves
+            self.packed_lower_data[self.column_offsets[k]] = 1.0 / akk;
+        }
+
+        self.is_factorized = true;
+        self.status
     }
 
+    /// Solve `A * x = b` in place
     pub(crate) fn solve_inplace(&self, x: &mut [ScalarType]) {
         assert!(
             self.is_factorized,
             "BunchKaufmanLdlt: need to call compute() first"
         );
         assert_eq!(x.len(), self.order, "BunchKaufmanLdlt: rhs length mismatch");
+
+        let n = self.order;
+        if n == 0 {
+            return;
+        }
+
+        // 1. Apply P to b
+        for &(p, q) in &self.swap_sequence {
+            x.swap(p, q);
+        }
+
+        // 2. Forward substitution: L*z = P*
+        
+
+        // 3. Solve the block-diagonal system D*w = z
+        
+
+        // 4. Backward substitution: L'*y = w
+        
+
+        // 5. Apply P' to obtain the solution in the original coordinates
+        
     }
 
     /// Solve `A * x = b` and return a newly allocated solution vector.
