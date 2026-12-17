@@ -137,16 +137,45 @@ impl BunchKaufmanLdlt {
         }
 
         // 2. Forward substitution: L*z = P*
-        
+        let mut block_start = 0usize;
+
+        let mut block_start = 0usize;
+
+        for &block_size in &self.pivot_block_sizes {
+            match block_size {
+                1 => {
+                    let trailing = n - block_start - 1;
+                    let base = self.column_offsets[block_start] + 1;
+                    let xi = x[block_start];
+
+                    for t in 0..trailing {
+                        x[block_start + 1 + t] -= self.packed_lower_data[base + t] * xi;
+                    }
+                }
+                2 => {
+                    let trailing = n - block_start - 2;
+                    let base0 = self.column_offsets[block_start] + 2;
+                    let base1 = self.column_offsets[block_start + 1] + 1;
+
+                    let x0 = x[block_start];
+                    let x1 = x[block_start + 1];
+
+                    for t in 0..trailing {
+                        x[block_start + 2 + t] -= self.packed_lower_data[base0 + t] * x0
+                            + self.packed_lower_data[base1 + t] * x1;
+                    }
+                }
+                _ => unreachable!("pivot block size must be 1 or 2"),
+            }
+
+            block_start += block_size;
+        }
 
         // 3. Solve the block-diagonal system D*w = z
-        
 
         // 4. Backward substitution: L'*y = w
-        
 
         // 5. Apply P' to obtain the solution in the original coordinates
-        
     }
 
     /// Solve `A * x = b` and return a newly allocated solution vector.
