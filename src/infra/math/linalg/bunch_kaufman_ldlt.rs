@@ -1,3 +1,5 @@
+use super::triangular_solve::solve_lower_triangular;
+
 use crate::shared::numeric::ScalarType;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,7 +75,7 @@ impl BunchKaufmanLdlt {
         // Initialize column offset: offset(j) = j * (2 * n - j + 1) / 2
         self.column_offsets.clear();
         self.column_offsets
-            .extend((0..n).map(|j| (2 * n - j + 1) / 2));
+            .extend((0..n).map(|j| j * (2 * n - j + 1) / 2));
 
         self.pack_triangular_with_shift(mat, uplo, shift);
 
@@ -136,41 +138,13 @@ impl BunchKaufmanLdlt {
             x.swap(p, q);
         }
 
-        // 2. Forward substitution: L*z = P*
-        let mut block_start = 0usize;
-
-        let mut block_start = 0usize;
-
-        for &block_size in &self.pivot_block_sizes {
-            match block_size {
-                1 => {
-                    let trailing = n - block_start - 1;
-                    let base = self.column_offsets[block_start] + 1;
-                    let xi = x[block_start];
-
-                    for t in 0..trailing {
-                        x[block_start + 1 + t] -= self.packed_lower_data[base + t] * xi;
-                    }
-                }
-                2 => {
-                    let trailing = n - block_start - 2;
-                    let base0 = self.column_offsets[block_start] + 2;
-                    let base1 = self.column_offsets[block_start + 1] + 1;
-
-                    let x0 = x[block_start];
-                    let x1 = x[block_start + 1];
-
-                    for t in 0..trailing {
-                        x[block_start + 2 + t] -= self.packed_lower_data[base0 + t] * x0
-                            + self.packed_lower_data[base1 + t] * x1;
-                    }
-                }
-                _ => unreachable!("pivot block size must be 1 or 2"),
-            }
-
-            block_start += block_size;
-        }
-
+        // 2. Forward substitution: L*z = P*b
+        solve_lower_triangular(
+            &self.packed_lower_data,
+            &self.column_offsets,
+            &self.pivot_block_sizes,
+            x,
+        )
         // 3. Solve the block-diagonal system D*w = z
 
         // 4. Backward substitution: L'*y = w
@@ -302,7 +276,7 @@ impl BunchKaufmanLdlt {
         let mut lambda = self.packed_lower_data[begin + 1].abs();
 
         for i in begin + 2..end {
-            let magnitude = self.packed_lower_data[i + 1].abs();
+            let magnitude = self.packed_lower_data[i].abs();
 
             if lambda < magnitude {
                 lambda = magnitude;
