@@ -1,4 +1,4 @@
-use super::triangular_solve::solve_lower_triangular;
+use super::ldlt_solve::{solve_diagonal, solve_lower_triangular, solve_upper_triangular};
 
 use crate::shared::numeric::ScalarType;
 
@@ -144,12 +144,27 @@ impl BunchKaufmanLdlt {
             &self.column_offsets,
             &self.pivot_block_sizes,
             x,
-        )
+        );
         // 3. Solve the block-diagonal system D*w = z
+        solve_diagonal(
+            &self.packed_lower_data,
+            &self.column_offsets,
+            &self.pivot_block_sizes,
+            x,
+        );
 
         // 4. Backward substitution: L'*y = w
+        solve_upper_triangular(
+            &self.packed_lower_data,
+            &self.column_offsets,
+            &self.pivot_block_sizes,
+            x,
+        );
 
         // 5. Apply P' to obtain the solution in the original coordinates
+        for &(p, q) in self.swap_sequence.iter().rev() {
+            x.swap(p, q);
+        }
     }
 
     /// Solve `A * x = b` and return a newly allocated solution vector.
@@ -190,21 +205,21 @@ impl BunchKaufmanLdlt {
             // Lower matrix: A[i, j] for i >= j directly
             TriangularPart::Lower => {
                 for j in 0..n {
-                    let begin = self.column_offsets[j];
+                    let start = self.column_offsets[j];
                     for i in j..n {
-                        self.packed_lower_data[begin + (i - j)] = mat[i * n + j];
+                        self.packed_lower_data[start + (i - j)] = mat[i * n + j];
                     }
-                    self.packed_lower_data[begin] -= shift;
+                    self.packed_lower_data[start] -= shift;
                 }
             }
             // Upper matrix: A[i, j] for i <= j and A[i][j] = A[j][i]
             TriangularPart::Upper => {
                 for j in 0..n {
-                    let begin = self.column_offsets[j];
+                    let start = self.column_offsets[j];
                     for i in j..n {
-                        self.packed_lower_data[begin + (i - j)] = mat[j * n + i];
+                        self.packed_lower_data[start + (i - j)] = mat[j * n + i];
                     }
-                    self.packed_lower_data[begin] -= shift;
+                    self.packed_lower_data[start] -= shift;
                 }
             }
         }
@@ -268,19 +283,19 @@ impl BunchKaufmanLdlt {
     fn find_lambda(&self, k: usize) -> (ScalarType, usize) {
         debug_assert!(k + 1 < self.order);
 
-        let begin = self.column_offsets[k];
+        let start = self.column_offsets[k];
         let end = self.column_offsets[k + 1];
 
         // Start with A[k+1][k]
         let mut row = k + 1;
-        let mut lambda = self.packed_lower_data[begin + 1].abs();
+        let mut lambda = self.packed_lower_data[start + 1].abs();
 
-        for i in begin + 2..end {
+        for i in start + 2..end {
             let magnitude = self.packed_lower_data[i].abs();
 
             if lambda < magnitude {
                 lambda = magnitude;
-                row = k + (i - begin);
+                row = k + (i - start);
             }
         }
 
