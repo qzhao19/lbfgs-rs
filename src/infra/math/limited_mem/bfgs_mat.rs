@@ -1,3 +1,6 @@
+use crate::infra::math::bunch_kaufman_ldlt::{
+    BunchKaufmanLdlt, DecompositionStatus, TriangularPart,
+};
 use crate::infra::math::vec_ops::{vec_dot, vec_scale_inplace, vec_scaled_add_inplace};
 use crate::shared::numeric::ScalarType;
 
@@ -43,10 +46,25 @@ pub(crate) struct LimitedMemBfgsMat<const LBFGSB: bool> {
 
     // Hessian scaling: B0 = theta * I
     theta: ScalarType,
+
+    // Permuted compact matrix
+    // M = [-D          L'       ]
+    //     [ L   theta * S' * S  ]
+    compact_m_inv: Vec<ScalarType>,
+
+    // BKLDLT factorization of compact_m.
+    compact_m_inv_ldlt: BunchKaufmanLdlt,
 }
 
 impl<const LBFGSB: bool> LimitedMemBfgsMat<LBFGSB> {
     pub(crate) fn new(capacity: usize, dim: usize) -> Self {
+        let compact_len = if LBFGSB { 2 * capacity } else { 0 };
+        let mut compact_m_inv = vec![0.0; compact_len * compact_len];
+
+        for i in 0..compact_len {
+            compact_m_inv[i * compact_len + i] = 1.0;
+        }
+
         Self {
             history: std::iter::repeat_with(|| LimitedMemCorrHistory::initialize(dim))
                 .take(capacity)
@@ -56,13 +74,15 @@ impl<const LBFGSB: bool> LimitedMemBfgsMat<LBFGSB> {
             end: 0,
             bound: 0,
             theta: 1.0,
+            compact_m_inv,
+            compact_m_inv_ldlt: BunchKaufmanLdlt::new(),
         }
     }
 
     /// Push one correction pair into the ring buffer, storing `ys = s'y`
     ///
     /// The plain L-BFGS driver calls this directly after each accepted
-    /// step.
+    /// step
     pub(crate) fn update(&mut self, s: &[ScalarType], y: &[ScalarType]) {
         debug_assert_eq!(s.len(), self.dim, "s length mismatch");
         debug_assert_eq!(y.len(), self.dim, "y length mismatch");
@@ -134,13 +154,15 @@ impl<const LBFGSB: bool> LimitedMemBfgsMat<LBFGSB> {
     /// p_{k+j} = θ s_(j)' v
     pub(crate) fn apply_wtv(&self, v: &[ScalarType], out: &mut [ScalarType]) {
         let k = self.bound;
+        debug_assert_eq!(v.len(), self.dim, "input vector length mismatch");
+        debug_assert!(out.len() >= 2 * k, "compact output buffer is too small");
+
         if k == 0 {
             return;
         }
 
-        let head = self.head();
         for j in 0..k {
-            let slot = &self.history[(head + j) % self.capacity];
+            let slot = &self.history[j];
 
             out[j] = vec_dot(&slot.y, v);
             out[j + k] = self.theta * vec_dot(&slot.s, v);
