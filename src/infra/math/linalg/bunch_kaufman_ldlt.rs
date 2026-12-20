@@ -17,23 +17,23 @@ pub(crate) enum TriangularPart {
 
 /// Bunch-Kaufman LDL^T factorization of a symmetric (indefinite) matrix
 pub(crate) struct BunchKaufmanLdlt {
-    order: usize,
+    pub(super) order: usize,
 
     // Internal buffer stores the packed lower triangle, column by column
-    packed_lower_data: Vec<ScalarType>,
+    pub(super) packed_lower_data: Vec<ScalarType>,
 
     // Start offset in packed_lower_data of each column
-    column_offsets: Vec<usize>,
+    pub(super) column_offsets: Vec<usize>,
 
     // Sizes of the diagonal blocks of D, in factorization order
     // Each entry is either 1 or 2
-    pivot_block_sizes: Vec<usize>,
+    pub(super) pivot_block_sizes: Vec<usize>,
 
     // Permutation pairs: applying `swap(x[p], x[q])` in order gives
-    swap_sequence: Vec<(usize, usize)>,
+    pub(super) swap_sequence: Vec<(usize, usize)>,
 
-    is_factorized: bool,
-    status: DecompositionStatus,
+    pub(super) is_factorized: bool,
+    pub(super) status: DecompositionStatus,
 }
 
 impl BunchKaufmanLdlt {
@@ -133,7 +133,7 @@ impl BunchKaufmanLdlt {
             return;
         }
 
-        // 1. Apply P to b
+        // 1. Apply P to b, b = P*b
         for &(p, q) in &self.swap_sequence {
             x.swap(p, q);
         }
@@ -167,11 +167,23 @@ impl BunchKaufmanLdlt {
         }
     }
 
-    /// Solve `A * x = b` and return a newly allocated solution vector.
+    /// Solve `A * x = b` and return a newly allocated solution vector
     pub(crate) fn solve(&self, b: &[ScalarType]) -> Vec<ScalarType> {
         let mut x = b.to_vec();
         self.solve_inplace(&mut x);
         x
+    }
+
+    /// Construct a solver and factorize `mat - shift * I`
+    pub(crate) fn factorize(
+        mat: &[ScalarType],
+        n: usize,
+        uplo: TriangularPart,
+        shift: ScalarType,
+    ) -> (Self, DecompositionStatus) {
+        let mut solver = Self::new();
+        let status = solver.compute(mat, n, uplo, shift);
+        (solver, status)
     }
 
     /// Return the packed index of A[i][j], where i >= j
@@ -344,7 +356,10 @@ impl BunchKaufmanLdlt {
 
                 // If sigma * |A[k][k]| >= alpha * lambda^2, no need to interchange
                 if sigma * akk < alpha * lambda * lambda {
-                    if akk >= alpha * sigma {
+                    let arr = self.diag(r).abs();
+
+                    // |A[r][r]| >= alpha * sigma, switch k and r
+                    if arr >= alpha * sigma {
                         // 1x1 pivot after interchanging k and r
                         self.pivoting_1x1(k, r);
                         self.interchange_rows(k, r, k);
