@@ -53,7 +53,7 @@ pub(crate) struct LimitedMemBfgsMat<const LBFGSB: bool> {
     compact_m_inv: Vec<ScalarType>,
 
     // BKLDLT factorization of compact_m.
-    compact_m_inv_ldlt: BunchKaufmanLdlt,
+    compact_m_solver: BunchKaufmanLdlt,
 }
 
 impl<const LBFGSB: bool> LimitedMemBfgsMat<LBFGSB> {
@@ -75,7 +75,7 @@ impl<const LBFGSB: bool> LimitedMemBfgsMat<LBFGSB> {
             bound: 0,
             theta: 1.0,
             compact_m_inv,
-            compact_m_inv_ldlt: BunchKaufmanLdlt::new(),
+            compact_m_solver: BunchKaufmanLdlt::new(),
         }
     }
 
@@ -87,10 +87,14 @@ impl<const LBFGSB: bool> LimitedMemBfgsMat<LBFGSB> {
         debug_assert_eq!(s.len(), self.dim, "s length mismatch");
         debug_assert_eq!(y.len(), self.dim, "y length mismatch");
 
-        let slot = &mut self.history[self.end];
-        slot.s.copy_from_slice(s);
-        slot.y.copy_from_slice(y);
-        slot.ys = vec_dot(s, y);
+        let loc = self.end;
+
+        {
+            let slot = &mut self.history[loc];
+            slot.s.copy_from_slice(s);
+            slot.y.copy_from_slice(y);
+            slot.ys = vec_dot(s, y);
+        }
 
         self.end = (self.end + 1) % self.capacity;
         if self.bound < self.capacity {
@@ -167,6 +171,35 @@ impl<const LBFGSB: bool> LimitedMemBfgsMat<LBFGSB> {
             out[j] = vec_dot(&slot.y, v);
             out[j + k] = self.theta * vec_dot(&slot.s, v);
         }
+    }
+
+    /// Compute out = M^{-1} * v using the BKLDLT factorization
+    /// M is [(2*ncorr) x (2*ncorr)], v is [(2*ncorr) x 1]
+    pub(crate) fn apply_mv(&self, v: &[ScalarType], out: &mut [ScalarType]) {
+        let k = self.bound;
+        let m = self.capacity;
+        let active_len = 2 * k;
+
+        debug_assert_eq!(v.len(), active_len, "compact input length mismatch");
+        debug_assert!(
+            out.len() >= active_len,
+            "compact output buffer is too small"
+        );
+
+        if k == 0 {
+            return;
+        }
+
+        let mut vpadded = vec![0.0; 2 * m];
+        // Put the active components into the physical slot
+        vpadded[..k].copy_from_slice(&v[..k]);
+        vpadded[m..(m + k)].copy_from_slice(&v[k..active_len]);
+
+        // Compute M^{-1} * x = v => x = Mv
+        self.compact_m_solver.solve_inplace(&mut vpadded);
+
+        out[..k].copy_from_slice(&vpadded[..k]);
+        out[k..active_len].copy_from_slice(&vpadded[m..(m + k)]);
     }
 
     #[inline]
