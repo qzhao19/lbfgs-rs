@@ -56,30 +56,7 @@ impl CauchySearch {
         self.sort_breakpoints();
 
         // 3: initialize quadratic-model derivatives
-        let c = bfgs.num_corrections();
-        let compact_len = 2 * c;
-        let theta = bfgs.theta();
-
-        let (fp, fpp) = {
-            let direction = &self.direction;
-            let p = &mut self.w_transpose_d[..compact_len];
-
-            // p = W`d
-            bfgs.apply_wtv(direction, p);
-
-            // fp = -d`d
-            let fp = -vec_dot(direction, direction);
-
-            let fpp = if c == 0 {
-                -theta * fp
-            } else {
-                let mp = &mut self.v[..compact_len];
-
-                -theta * fp
-            };
-
-            (fp, fpp)
-        };
+        let (fp, fpp) = self.initialize_quadratic_derivatives(bfgs);
     }
 
     fn initialize_breakpoints_and_states(
@@ -94,7 +71,6 @@ impl CauchySearch {
         self.breakpoint_var_indices.clear();
         self.free_path_var_indices.clear();
 
-        let mut min_breakpoint_pos: Option<usize> = None;
         let mut path_bounded = true;
 
         for i in 0..n {
@@ -167,5 +143,38 @@ impl CauchySearch {
 
         self.breakpoint_var_indices
             .sort_unstable_by(|&a, &b| breakpoints[a].total_cmp(&breakpoints[b]));
+    }
+
+    fn initialize_quadratic_derivatives(
+        &mut self,
+        bfgs: &LimitedMemBfgsMat<true>,
+    ) -> (ScalarType, ScalarType) {
+        let ncorr = bfgs.num_corrections();
+        let compact_len = 2 * ncorr;
+        let theta = bfgs.theta();
+
+        let direction = &self.direction;
+        let p = &mut self.w_transpose_d[..compact_len];
+
+        // p = W`d
+        bfgs.apply_wtv(direction, p);
+
+        // fp = -d`d
+        let fp = -vec_dot(direction, direction);
+
+        // f'' = -theta * f' - p' * M^{-1} * p
+        let fpp = if ncorr == 0 {
+            -theta * fp
+        } else {
+            let mp = &mut self.v[..compact_len];
+
+            // mp = M` * p
+            bfgs.apply_mv(p, mp);
+
+            // f'' = -theta * f' - p' * M` * p
+            -theta * fp - vec_dot(p, mp)
+        };
+
+        (fp, fpp)
     }
 }
