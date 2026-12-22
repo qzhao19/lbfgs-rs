@@ -154,7 +154,7 @@ impl Optimizer for LBFGS {
             let mut y: Vec<ScalarType> = vec![0.0; n_features];
             vec_diff(&x, &xp, &mut s);
             vec_diff(&g, &gp, &mut y);
-            hessian.update(&s, &y);
+            hessian.add_correction(&s, &y);
 
             // Search direction: d = -g,
             vec_ncpy(&g, &mut d);
