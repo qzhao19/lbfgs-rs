@@ -56,7 +56,12 @@ impl CauchySearch {
         self.sort_breakpoints();
 
         // 3: initialize quadratic-model derivatives
-        let (fp, fpp) = self.initialize_quadratic_derivatives(bfgs);
+        let (fp, fpp, il, iu) = self.initialize_quadratic_derivatives_and_interval(bfgs);
+
+        let delta_min = -fp / fpp;
+        let delta = iu - il;
+
+        
     }
 
     fn initialize_breakpoints_and_states(
@@ -145,10 +150,10 @@ impl CauchySearch {
             .sort_unstable_by(|&a, &b| breakpoints[a].total_cmp(&breakpoints[b]));
     }
 
-    fn initialize_quadratic_derivatives(
+    fn initialize_quadratic_derivatives_and_interval(
         &mut self,
         bfgs: &LimitedMemBfgsMat<true>,
-    ) -> (ScalarType, ScalarType) {
+    ) -> (ScalarType, ScalarType, ScalarType, ScalarType) {
         let ncorr = bfgs.num_corrections();
         let compact_len = 2 * ncorr;
         let theta = bfgs.theta();
@@ -160,21 +165,31 @@ impl CauchySearch {
         bfgs.apply_wtv(direction, p);
 
         // fp = -d`d
-        let fp = -vec_dot(direction, direction);
+        let (fp, fpp) = {
+            let fp = -vec_dot(direction, direction);
 
-        // f'' = -theta * f' - p' * M^{-1} * p
-        let fpp = if ncorr == 0 {
-            -theta * fp
-        } else {
-            let mp = &mut self.v[..compact_len];
+            // f'' = -theta * f' - p' * M^{-1} * p
+            let fpp = if ncorr == 0 {
+                -theta * fp
+            } else {
+                let mp = &mut self.v[..compact_len];
 
-            // mp = M` * p
-            bfgs.apply_mv(p, mp);
+                // mp = M` * p
+                bfgs.apply_mv(p, mp);
 
-            // f'' = -theta * f' - p' * M` * p
-            -theta * fp - vec_dot(p, mp)
+                // f'' = -theta * f' - p' * M` * p
+                -theta * fp - vec_dot(p, mp)
+            };
+
+            (fp, fpp)
         };
 
-        (fp, fpp)
+        let il = 0.0 as ScalarType;
+        let iu = self
+            .breakpoint_var_indices
+            .first()
+            .map_or(ScalarType::INFINITY, |&index| self.breakpoints[index]);
+
+        (fp, fpp, il, iu)
     }
 }
