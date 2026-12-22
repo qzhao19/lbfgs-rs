@@ -842,48 +842,50 @@ fn bk_reconstruct_factors(
     (dense_l, dense_d)
 }
 
+fn bk_dense_transpose(matrix: &[ScalarType], n: usize) -> Vec<ScalarType> {
+    assert_eq!(matrix.len(), n * n);
+
+    let mut transpose = vec![0.0; n * n];
+
+    for row in 0..n {
+        for column in 0..n {
+            transpose[row * n + column] = matrix[column * n + row];
+        }
+    }
+
+    transpose
+}
+
 fn bk_assert_factorization_identity(matrix_values: &[f64], n: usize, shift: ScalarType) {
+    assert_eq!(matrix_values.len(), n * n);
+
     let (solver, status) = bk_factorize(matrix_values, n, TriangularPart::Lower, shift);
     assert_eq!(status, DecompositionStatus::Successful);
 
+    // Form A_shifted = A - shift * I independently of the solver.
     let mut shifted_matrix = to_scalars(matrix_values);
 
     for i in 0..n {
         shifted_matrix[i * n + i] -= shift;
     }
 
+    // Left-hand side: P * (A - shift*I) * P'.
     let permutation = bk_permutation_matrix(&solver.swap_sequence, n);
-    let permuted_left = bk_dense_multiply(&permutation, &shifted_matrix, n);
-    let permuted_matrix = bk_dense_transpose_mat_vec(&permutation, n, &vec![0.0; n]);
+    let permutation_transpose = bk_dense_transpose(&permutation, n);
 
-    // Keep the transpose multiplication explicit as a matrix operation.
-    // The zero vector above only validates dimensions and is not used in
-    // the factorization comparison.
-    assert_eq!(permuted_matrix, vec![0.0; n]);
+    let pa = bk_dense_multiply(&permutation, &shifted_matrix, n);
+    let expected = bk_dense_multiply(&pa, &permutation_transpose, n);
 
-    let mut permutation_transpose = vec![0.0; n * n];
-
-    for row in 0..n {
-        for column in 0..n {
-            permutation_transpose[row * n + column] = permutation[column * n + row];
-        }
-    }
-
-    let permuted_matrix = bk_dense_multiply(&permuted_left, &permutation_transpose, n);
-
+    // Right-hand side: L * D * L'.
     let (dense_l, dense_d) = bk_reconstruct_factors(&solver, n);
+    let dense_l_transpose = bk_dense_transpose(&dense_l, n);
+
     let ld = bk_dense_multiply(&dense_l, &dense_d, n);
+    let actual = bk_dense_multiply(&ld, &dense_l_transpose, n);
 
-    let mut l_transpose = vec![0.0; n * n];
-
-    for row in 0..n {
-        for column in 0..n {
-            l_transpose[row * n + column] = dense_l[column * n + row];
-        }
-    }
-
-    let reconstructed = bk_dense_multiply(&ld, &l_transpose, n);
-    assert_vec_close(&reconstructed, &permuted_matrix);
+    // Every entry is checked, rather than comparing only a single
+    // solution vector or a scalar norm that could hide sign errors.
+    assert_vec_close(&actual, &expected);
 }
 
 fn bk_real_scale_matrix(n: usize) -> Vec<f64> {
