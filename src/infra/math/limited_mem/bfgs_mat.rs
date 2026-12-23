@@ -209,6 +209,21 @@ impl<const LBFGSB: bool> LimitedMemBfgsMat<LBFGSB> {
         out[k..active_len].copy_from_slice(&vpadded[m..(m + k)]);
     }
 
+    /// Fill `out` with b-th row of W = [Y, theta * S].
+    pub(crate) fn copy_w_b(&self, b: usize, out: &mut [ScalarType]) {
+        let k = self.num_corrections;
+
+        debug_assert!(b < self.dim, "row index out of bounds");
+        debug_assert!(out.len() >= 2 * k, "compact output buffer is too small");
+
+        for j in 0..k {
+            let slot = &self.history[j];
+
+            out[j] = slot.y[b];
+            out[j + k] = self.theta * slot.s[b];
+        }
+    }
+
     #[inline]
     pub(crate) fn num_corrections(&self) -> usize {
         self.num_corrections
