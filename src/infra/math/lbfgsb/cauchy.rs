@@ -1,24 +1,32 @@
 use super::bounds::{Bound, VariableState};
 
 use crate::infra::math::bfgs_mat::LimitedMemBfgsMat;
-use crate::infra::math::vec_ops::vec_dot;
+use crate::infra::math::vec_ops::{vec_dot, vec_scaled_add_inplace};
 use crate::shared::numeric::ScalarType;
 
 /// Generalized Cauchy point searcher.
 pub(crate) struct CauchySearch {
-    // Finite breakpoint values
-    breakpoints: Vec<ScalarType>,
+    /// Finite breakpoint values, indexed by variable coordinate
+    bkpts: Vec<ScalarType>,
 
-    // Indices of variables that have a finite breakpoin
-    breakpoint_var_indices: Vec<usize>,
+    /// Indices of variables that produce a finite breakpoint along the path
+    bkpt_var_indices: Vec<usize>,
 
-    // Variables with no finite breakpoint along the current
-    // projected-gradient
-    free_path_var_indices: Vec<usize>,
+    /// Variables with no finite breakpoint along the current
+    /// projected-gradient
+    no_bkpt_var_indices: Vec<usize>,
 
-    direction: Vec<ScalarType>,
-    w_transpose_d: Vec<ScalarType>,
+    /// Cauchy search direction
+    d: Vec<ScalarType>,
+
+    /// Buffer for a row of W = [Y, theta * S]
     w: Vec<ScalarType>,
+
+    /// Compact vector p = W^T * d
+    w_t_d: Vec<ScalarType>,
+
+    /// Buffer for compact matrix-vector products M * x, where x is
+    /// either p = W^T * d or a row W^T * e_coord
     v: Vec<ScalarType>,
 }
 
@@ -27,12 +35,12 @@ impl CauchySearch {
         let compact_len = 2 * max_corrections;
 
         Self {
-            breakpoints: vec![0.0; dim],
-            breakpoint_var_indices: Vec::with_capacity(dim),
-            free_path_var_indices: Vec::with_capacity(dim),
-            direction: vec![0.0; dim],
-            w_transpose_d: vec![0.0; compact_len],
+            bkpts: vec![0.0; dim],
+            bkpt_var_indices: Vec::with_capacity(dim),
+            no_bkpt_var_indices: Vec::with_capacity(dim),
+            d: vec![0.0; dim],
             w: vec![0.0; compact_len],
+            w_t_d: vec![0.0; compact_len],
             v: vec![0.0; compact_len],
         }
     }
@@ -71,15 +79,15 @@ impl CauchySearch {
         }
 
         // 1. classify variables and construct breakpoint
-        let path_bounded = self.initialize_breakpoints_and_states(bounds, x, g, state);
+        let path_bounded = self.initialize_bkpts_and_states(bounds, x, g, state);
 
         // 2. sort variables by ascending breakpoint value
-        self.sort_breakpoints();
+        self.sort_bkpts();
 
-        let n_breakpoints = self.breakpoint_var_indices.len();
+        let n_bkpts = self.bkpt_var_indices.len();
 
         // No finite breakpoint and no nonzero unbounded directio
-        if n_breakpoints == 0 && path_bounded {
+        if n_bkpts == 0 && path_bounded {
             return;
         }
 
@@ -89,35 +97,33 @@ impl CauchySearch {
 
         let theta = bfgs.theta();
         let mut delta_min = -fp / fpp;
-        let mut next_breakpoint = 0usize;
+        let mut next_bkpt_pos = 0usize;
 
-        // 4.
-        while next_breakpoint < n_breakpoints && delta_min >= iu - il {
+        // 4. Cross intervals while their stationary point lies beyond iu
+        while next_bkpt_pos < n_bkpts && delta_min >= iu - il {
             let delta = iu - il;
 
             if ncorr > 0 {
-                // c = W`(xcp - x) <- c + delta * w_transpose_d
-                for j in 0..compact_len {
-                    c[j] += delta * self.w_transpose_d[j];
-                }
+                // c = W`(xcp - x) <- c + delta * w_t_d
+                vec_scaled_add_inplace(&self.w_t_d[..compact_len], delta, &mut c[..compact_len]);
             }
 
             // Collect how many coordinates will be active when we cross previous iu,
             // find the first breakpoint strictly greater than iu
-            let active_start = next_breakpoint;
+            let active_start = next_bkpt_pos;
             let mut active_end = active_start + 1;
-            while active_end < n_breakpoints {
-                let coord = self.breakpoint_var_indices[active_end];
-                if self.breakpoints[coord] > iu {
+            while active_end < n_bkpts {
+                let coord = self.bkpt_var_indices[active_end];
+                if self.bkpts[coord] > iu {
                     break;
                 }
                 active_end += 1;
             }
 
-            if path_bounded && active_end == n_breakpoints {
+            if path_bounded && active_end == n_bkpts {
                 for pos in active_start..active_end {
-                    let coord = self.breakpoint_var_indices[pos];
-                    self.activate_variable(coord, bounds, x, state, xcp);
+                    let coord = self.bkpt_var_indices[pos];
+                    let _ = self.activate_variable(coord, bounds, x, state, xcp);
                 }
                 return;
             }
@@ -125,33 +131,75 @@ impl CauchySearch {
             fp += delta * fpp;
 
             for pos in active_start..active_end {
-                let coord = self.breakpoint_var_indices[pos];
+                let coord = self.bkpt_var_indices[pos];
 
-                let (direction_at_breakpoint, bound_displacement) =
-                    self.activate_variable(coord, bounds, x, state, xcp);
+                let (d_at_bkpt, dx_to_bound) = self.activate_variable(coord, bounds, x, state, xcp);
 
-                let grad_at_breakpoint = -direction_at_breakpoint;
-                let grad_at_breakpoint_squared = grad_at_breakpoint * grad_at_breakpoint;
+                let g_at_bkpt = -d_at_bkpt;
+                let gg_at_bkpt = g_at_bkpt * g_at_bkpt;
 
                 if ncorr > 0 {
-                    let w_at_breakpoint = &mut self.w[..compact_len];
-                    let mw_at_breakpoint = &mut self.v[..compact_len];
+                    let w_at_bkpt = &mut self.w[..compact_len];
+                    let mw_at_bkpt = &mut self.v[..compact_len];
 
-                    // w = W'e_coord, mw_at_breakpoint = M*w = K^{-1}*w
-                    bfgs.copy_w_b(coord, w_at_breakpoint);
-                    bfgs.apply_mv(w_at_breakpoint, mw_at_breakpoint);
+                    // w = W'e_coord, mw_at_bkpt = M*w = K^{-1}*w
+                    bfgs.copy_w_b(coord, w_at_bkpt);
+                    bfgs.apply_mv(w_at_bkpt, mw_at_bkpt);
 
-                    let mw_dot_c = vec_dot(&c[..compact_len], mw_at_breakpoint);
-                    let mv_dot_p = vec_dot(&self.w_transpose_d[..compact_len], mw_at_breakpoint);
-                    let mv_dot_w = vec_dot(w_at_breakpoint, mw_at_breakpoint);
+                    let mw_dot_c = vec_dot(&c[..compact_len], mw_at_bkpt);
+                    let mv_dot_p = vec_dot(&self.w_t_d[..compact_len], mw_at_bkpt);
+                    let mv_dot_w = vec_dot(w_at_bkpt, mw_at_bkpt);
 
-                    
+                    fp += gg_at_bkpt + theta * g_at_bkpt * dx_to_bound - g_at_bkpt * mw_dot_c;
+                    fpp -= theta * gg_at_bkpt + 2.0 * g_at_bkpt * mv_dot_p + gg_at_bkpt * mv_dot_w;
+
+                    // d[coord] changed from -gact to zero.
+                    vec_scaled_add_inplace(w_at_bkpt, g_at_bkpt, &mut self.w_t_d[..compact_len]);
+                } else {
+                    fp += gg_at_bkpt + theta * g_at_bkpt * dx_to_bound;
+                    fpp -= theta * gg_at_bkpt;
                 }
             }
+
+            delta_min = -fp / fpp;
+
+            il = iu;
+            next_bkpt_pos = active_end;
+
+            if next_bkpt_pos >= n_bkpts {
+                // Only coordinates without finite breakpoints can remain.
+                break;
+            }
+
+            iu = self.bkpts[self.bkpt_var_indices[next_bkpt_pos]];
+        }
+
+        let eps = ScalarType::EPSILON;
+        if fpp < eps {
+            delta_min = -fp / eps;
+        }
+
+        // Take the final step
+        delta_min = delta_min.max(0.0);
+
+        if ncorr > 0 {
+            vec_scaled_add_inplace(&self.w_t_d[..compact_len], delta_min, &mut c[..compact_len]);
+        }
+
+        let tfinal = il + delta_min;
+
+        // Coordinates without finite breakpoints
+        for &coord in &self.no_bkpt_var_indices {
+            xcp[coord] = x[coord] + tfinal * self.d[coord];
+        }
+
+        // Coordinates whose breakpoints have not been crossed
+        for &coord in &self.bkpt_var_indices[next_bkpt_pos..] {
+            xcp[coord] = x[coord] + tfinal * self.d[coord];
         }
     }
 
-    fn initialize_breakpoints_and_states(
+    fn initialize_bkpts_and_states(
         &mut self,
         bounds: &[Bound],
         x: &[ScalarType],
@@ -160,8 +208,8 @@ impl CauchySearch {
     ) -> bool {
         let n = x.len();
 
-        self.breakpoint_var_indices.clear();
-        self.free_path_var_indices.clear();
+        self.bkpt_var_indices.clear();
+        self.no_bkpt_var_indices.clear();
 
         let mut path_bounded = true;
 
@@ -196,14 +244,14 @@ impl CauchySearch {
                 state[i],
                 VariableState::FreeBounded | VariableState::FreeUnbounded
             ) {
-                self.direction[i] = 0.0;
+                self.d[i] = 0.0;
                 continue;
             }
 
             // Initialize direction: negative gradient
-            self.direction[i] = neg_g;
+            self.d[i] = neg_g;
 
-            let breakpoint = if neg_g < 0.0 {
+            let bkpt = if neg_g < 0.0 {
                 bound.lower.map(|lb| (x[i] - lb) / (-neg_g))
             } else if neg_g > 0.0 {
                 bound.upper.map(|ub| (ub - x[i]) / neg_g)
@@ -211,14 +259,14 @@ impl CauchySearch {
                 None
             };
 
-            match breakpoint {
+            match bkpt {
                 Some(value) => {
-                    // Store the breakpoint by variable index
-                    self.breakpoints[i] = value;
-                    self.breakpoint_var_indices.push(i);
+                    // Store the breakpoint value by variable index
+                    self.bkpts[i] = value;
+                    self.bkpt_var_indices.push(i);
                 }
                 None => {
-                    self.free_path_var_indices.push(i);
+                    self.no_bkpt_var_indices.push(i);
 
                     if neg_g != 0.0 {
                         path_bounded = false;
@@ -230,11 +278,11 @@ impl CauchySearch {
         path_bounded
     }
 
-    fn sort_breakpoints(&mut self) {
-        let breakpoints = &self.breakpoints;
+    fn sort_bkpts(&mut self) {
+        let bkpts = &self.bkpts;
 
-        self.breakpoint_var_indices
-            .sort_unstable_by(|&a, &b| breakpoints[a].total_cmp(&breakpoints[b]));
+        self.bkpt_var_indices
+            .sort_unstable_by(|&a, &b| bkpts[a].total_cmp(&bkpts[b]));
     }
 
     fn initialize_quadratic_derivatives_and_interval(
@@ -245,15 +293,15 @@ impl CauchySearch {
         let compact_len = 2 * ncorr;
         let theta = bfgs.theta();
 
-        let direction = &self.direction;
-        let p = &mut self.w_transpose_d[..compact_len];
+        let d = &self.d;
+        let p = &mut self.w_t_d[..compact_len];
 
         // p = W`d
-        bfgs.apply_wtv(direction, p);
+        bfgs.apply_wtv(d, p);
 
         // fp = -d`d
         let (fp, fpp) = {
-            let fp = -vec_dot(direction, direction);
+            let fp = -vec_dot(d, d);
 
             // f'' = -theta * f' - p' * M^{-1} * p
             let fpp = if ncorr == 0 {
@@ -273,13 +321,14 @@ impl CauchySearch {
 
         let il = 0.0 as ScalarType;
         let iu = self
-            .breakpoint_var_indices
+            .bkpt_var_indices
             .first()
-            .map_or(ScalarType::INFINITY, |&index| self.breakpoints[index]);
+            .map_or(ScalarType::INFINITY, |&index| self.bkpts[index]);
 
         (fp, fpp, il, iu)
     }
 
+    /// Fix a coordinate at the bound reached by its breakpoint
     fn activate_variable(
         &mut self,
         coord: usize,
@@ -288,14 +337,14 @@ impl CauchySearch {
         state: &mut [VariableState],
         xcp: &mut [ScalarType],
     ) -> (ScalarType, ScalarType) {
-        let direction = self.direction[coord];
+        let d = self.d[coord];
 
         debug_assert!(
-            direction != 0.0,
+            d != 0.0,
             "a coordinate with a finite breakpoint must have nonzero direction"
         );
 
-        let bound_value = if direction > 0.0 {
+        let bound_value = if d > 0.0 {
             state[coord] = VariableState::AtUpperBound;
             bounds[coord]
                 .upper
@@ -308,8 +357,8 @@ impl CauchySearch {
         };
 
         xcp[coord] = bound_value;
-        self.direction[coord] = 0.0;
+        self.d[coord] = 0.0;
 
-        (direction, bound_value - x[coord])
+        (d, bound_value - x[coord])
     }
 }
