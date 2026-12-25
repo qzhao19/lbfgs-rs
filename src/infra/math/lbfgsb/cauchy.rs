@@ -299,25 +299,7 @@ impl CauchySearch {
         // p = W`d
         bfgs.apply_wtv(d, p);
 
-        // fp = -d`d
-        let (fp, fpp) = {
-            let fp = -vec_dot(d, d);
-
-            // f'' = -theta * f' - p' * M^{-1} * p
-            let fpp = if ncorr == 0 {
-                -theta * fp
-            } else {
-                let mp = &mut self.v[..compact_len];
-
-                // mp = M` * p
-                bfgs.apply_mv(p, mp);
-
-                // f'' = -theta * f' - p' * M` * p
-                -theta * fp - vec_dot(p, mp)
-            };
-
-            (fp, fpp)
-        };
+        // fpp = 
 
         let il = 0.0 as ScalarType;
         let iu = self

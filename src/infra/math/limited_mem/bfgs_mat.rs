@@ -248,11 +248,11 @@ impl<const LBFGSB: bool> LimitedMemBfgsMat<LBFGSB> {
         // Copy -D
         // D = diag((s_0'y_0, ..., s_{ncorr-1}'y_{ncorr-1)
         let ys = self.history[loc].ys;
-        self.compact_m_inv[loc * compact_len + loc] -= ys;
+        self.compact_m_inv[loc * compact_len + loc] = -ys;
 
         // Update S`S
         for j in 0..k {
-            let ss = vec_dot(&self.history[loc].s, &self.history[loc].s);
+            let ss = vec_dot(&self.history[j].s, &self.history[loc].s);
             self.compact_m_inv[(m + loc) * compact_len + (m + j)] = ss;
             self.compact_m_inv[(m + j) * compact_len + (m + loc)] = ss;
         }
@@ -292,7 +292,7 @@ impl<const LBFGSB: bool> LimitedMemBfgsMat<LBFGSB> {
 
         for r in m..compact_len {
             for c in m..compact_len {
-                self.compact_m_inv[r * compact_len + c] *= self.theta;
+                self.compact_m_inv[r * compact_len + c] /= self.theta;
             }
         }
 
