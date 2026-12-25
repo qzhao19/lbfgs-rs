@@ -99,7 +99,7 @@ impl CauchySearch {
         let mut delta_min = -fp / fpp;
         let mut next_bkpt_pos = 0usize;
 
-        // 4. Cross intervals while their stationary point lies beyond iu
+        // 4. Check whether the stationary point is outside the current interval
         while next_bkpt_pos < n_bkpts && delta_min >= iu - il {
             let delta = iu - il;
 
@@ -147,11 +147,11 @@ impl CauchySearch {
                     bfgs.apply_mv(w_at_bkpt, mw_at_bkpt);
 
                     let mw_dot_c = vec_dot(&c[..compact_len], mw_at_bkpt);
-                    let mv_dot_p = vec_dot(&self.w_t_d[..compact_len], mw_at_bkpt);
-                    let mv_dot_w = vec_dot(w_at_bkpt, mw_at_bkpt);
+                    let mw_dot_p = vec_dot(&self.w_t_d[..compact_len], mw_at_bkpt);
+                    let mw_dot_w = vec_dot(w_at_bkpt, mw_at_bkpt);
 
                     fp += gg_at_bkpt + theta * g_at_bkpt * dx_to_bound - g_at_bkpt * mw_dot_c;
-                    fpp -= theta * gg_at_bkpt + 2.0 * g_at_bkpt * mv_dot_p + gg_at_bkpt * mv_dot_w;
+                    fpp -= theta * gg_at_bkpt + 2.0 * g_at_bkpt * mw_dot_p + gg_at_bkpt * mw_dot_w;
 
                     // d[coord] changed from -gact to zero.
                     vec_scaled_add_inplace(w_at_bkpt, g_at_bkpt, &mut self.w_t_d[..compact_len]);
@@ -293,13 +293,23 @@ impl CauchySearch {
         let compact_len = 2 * ncorr;
         let theta = bfgs.theta();
 
-        let d = &self.d;
-        let p = &mut self.w_t_d[..compact_len];
+        // p = W^T * d
+        bfgs.apply_wtv(&self.d, &mut self.w_t_d[..compact_len]);
 
-        // p = W`d
-        bfgs.apply_wtv(d, p);
+        // fp = -d^T * d
+        let fp = -vec_dot(&self.d, &self.d);
 
-        // fpp = 
+        // fpp = -theta * fp - p^T * M * p
+        let mut fpp = -theta * fp;
+
+        if ncorr > 0 {
+            let p = &self.w_t_d[..compact_len];
+            let mp = &mut self.v[..compact_len];
+
+            // K = M^{-1}, solving K * mp = p gives mp = M * p
+            bfgs.apply_mv(p, mp);
+            fpp -= vec_dot(p, mp);
+        }
 
         let il = 0.0 as ScalarType;
         let iu = self
