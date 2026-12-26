@@ -1,21 +1,24 @@
 use super::bounds::{Bound, VariableState};
+use super::breakpoint_min_heap::BreakpointMinHeap;
 
 use crate::infra::math::bfgs_mat::LimitedMemBfgsMat;
-use crate::infra::math::vec_ops::{vec_dot, vec_scaled_add_inplace};
+use crate::infra::math::vec_ops::{vec_dot, vec_norm2, vec_scaled_add_inplace};
 use crate::shared::numeric::ScalarType;
 
 /// Generalized Cauchy point searcher.
 pub(crate) struct CauchySearch {
-    /// Finite breakpoint values, indexed by variable coordinate
-    bkpts: Vec<ScalarType>,
+    /// Construct min-heap of finite breakpoints
+    bkpt_heap: BreakpointMinHeap,
 
-    /// Indices of variables that produce a finite breakpoint along the path
-    bkpt_var_indices: Vec<usize>,
+    // /// Finite breakpoint values, indexed by variable coordinate
+    // bkpts: Vec<ScalarType>,
 
-    /// Variables with no finite breakpoint along the current
-    /// projected-gradient
-    no_bkpt_var_indices: Vec<usize>,
+    // /// Indices of variables that produce a finite breakpoint along the path
+    // bkpt_var_indices: Vec<usize>,
 
+    // /// Variables with no finite breakpoint along the current
+    // /// projected-gradient
+    // no_bkpt_var_indices: Vec<usize>,
     /// Cauchy search direction
     d: Vec<ScalarType>,
 
@@ -35,9 +38,10 @@ impl CauchySearch {
         let compact_len = 2 * max_corrections;
 
         Self {
-            bkpts: vec![0.0; dim],
-            bkpt_var_indices: Vec::with_capacity(dim),
-            no_bkpt_var_indices: Vec::with_capacity(dim),
+            bkpt_heap: BreakpointMinHeap::new(dim),
+            // bkpts: vec![0.0; dim],
+            // bkpt_var_indices: Vec::with_capacity(dim),
+            // no_bkpt_var_indices: Vec::with_capacity(dim),
             d: vec![0.0; dim],
             w: vec![0.0; compact_len],
             w_t_d: vec![0.0; compact_len],
@@ -81,26 +85,23 @@ impl CauchySearch {
         // 1. classify variables and construct breakpoint
         let path_bounded = self.initialize_bkpts_and_states(bounds, x, g, state);
 
-        // 2. sort variables by ascending breakpoint value
-        self.sort_bkpts();
-
-        let n_bkpts = self.bkpt_var_indices.len();
-
         // No finite breakpoint and no nonzero unbounded directio
+        let n_bkpts = self.bkpt_heap.len();
         if n_bkpts == 0 && path_bounded {
             return;
         }
 
-        // 3. initialize quadratic-model derivatives
+        // 2. initialize quadratic-model derivatives
         let (mut fp, mut fpp, mut il, mut iu) =
             self.initialize_quadratic_derivatives_and_interval(bfgs);
 
         let theta = bfgs.theta();
         let mut delta_min = -fp / fpp;
-        let mut next_bkpt_pos = 0usize;
+
+        // let mut next_bkpt_pos = 0usize;
 
         // 4. Check whether the stationary point is outside the current interval
-        while next_bkpt_pos < n_bkpts && delta_min >= iu - il {
+        while !self.bkpt_heap.is_empty() && delta_min >= iu - il {
             let delta = iu - il;
 
             if ncorr > 0 {
@@ -208,8 +209,10 @@ impl CauchySearch {
     ) -> bool {
         let n = x.len();
 
-        self.bkpt_var_indices.clear();
-        self.no_bkpt_var_indices.clear();
+        // self.bkpt_var_indices.clear();
+        // self.no_bkpt_var_indices.clear();
+
+        self.bkpt_heap.clear();
 
         let mut path_bounded = true;
 
@@ -262,11 +265,12 @@ impl CauchySearch {
             match bkpt {
                 Some(value) => {
                     // Store the breakpoint value by variable index
-                    self.bkpts[i] = value;
-                    self.bkpt_var_indices.push(i);
+                    // self.bkpts[i] = value;
+                    // self.bkpt_var_indices.push(i);
+                    self.bkpt_heap.push(i, value);
                 }
                 None => {
-                    self.no_bkpt_var_indices.push(i);
+                    // self.no_bkpt_var_indices.push(i);
 
                     if neg_g != 0.0 {
                         path_bounded = false;
@@ -278,12 +282,12 @@ impl CauchySearch {
         path_bounded
     }
 
-    fn sort_bkpts(&mut self) {
-        let bkpts = &self.bkpts;
+    // fn sort_bkpts(&mut self) {
+    //     let bkpts = &self.bkpts;
 
-        self.bkpt_var_indices
-            .sort_unstable_by(|&a, &b| bkpts[a].total_cmp(&bkpts[b]));
-    }
+    //     self.bkpt_var_indices
+    //         .sort_unstable_by(|&a, &b| bkpts[a].total_cmp(&bkpts[b]));
+    // }
 
     fn initialize_quadratic_derivatives_and_interval(
         &mut self,
@@ -296,8 +300,8 @@ impl CauchySearch {
         // p = W^T * d
         bfgs.apply_wtv(&self.d, &mut self.w_t_d[..compact_len]);
 
-        // fp = -d^T * d
-        let fp = -vec_dot(&self.d, &self.d);
+        // fp = -||d||^2
+        let fp = -vec_norm2(&self.d, true);
 
         // fpp = -theta * fp - p^T * M * p
         let mut fpp = -theta * fp;
@@ -313,9 +317,9 @@ impl CauchySearch {
 
         let il = 0.0 as ScalarType;
         let iu = self
-            .bkpt_var_indices
-            .first()
-            .map_or(ScalarType::INFINITY, |&index| self.bkpts[index]);
+            .bkpt_heap
+            .peek_min()
+            .map_or(ScalarType::INFINITY, |bkpt| bkpt.value());
 
         (fp, fpp, il, iu)
     }
