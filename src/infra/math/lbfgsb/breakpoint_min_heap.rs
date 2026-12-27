@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 
 use crate::shared::numeric::ScalarType;
 
-/// A breakpoint on the projected-gradient path.
+/// A breakpoint on the projected-gradient path
 #[derive(Debug, Copy, Clone)]
 pub(crate) struct Breakpoint {
     coord: usize,
