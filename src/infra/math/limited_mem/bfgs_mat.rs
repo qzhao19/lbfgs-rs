@@ -234,6 +234,20 @@ impl<const LBFGSB: bool> LimitedMemBfgsMat<LBFGSB> {
         self.theta
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_theta_for_test(&mut self, theta: ScalarType) {
+        debug_assert_eq!(
+            self.num_corrections, 0,
+            "set_theta_for_test requires an empty correction history"
+        );
+        debug_assert!(
+            theta.is_finite() && theta > 0.0,
+            "theta must be finite and positive"
+        );
+
+        self.theta = theta;
+    }
+
     #[inline]
     fn head(&self) -> usize {
         (self.end + self.capacity - self.num_corrections) % self.capacity
