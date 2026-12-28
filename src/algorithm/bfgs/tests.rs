@@ -1,9 +1,8 @@
 use std::cmp::Ordering;
 
-use super::bounds::{Bound, VariableState};
 use super::breakpoint_min_heap::BreakpointMinHeap;
-use super::cauchy::CauchySearch;
-use crate::infra::math::bfgs_mat::LimitedMemBfgsMat;
+use super::cauchy::{Bound, CauchySearch, VariableState};
+use super::matrix::LimitedMemBfgsMat;
 use crate::shared::numeric::ScalarType;
 
 fn scalar(value: f64) -> ScalarType {
@@ -1410,4 +1409,114 @@ fn g16_correction_unbounded_tail_uses_post_activation_model() {
     // This also verifies that the final c increment uses the post-activation p.
     assert_cauchy_slice_close(&c, &expected_c);
     assert_cauchy_slice_close(&c, &dense_w_transpose(&w, &xcp));
+}
+
+/// Compare against the standalone Fortran reference in `ref/Cauchy.f`.
+///
+/// The fixture has B = theta*I (col=ncorr=0) and theta=1/2. Its three
+/// breakpoints are 1/2, 3/4 and 3. The first two coordinates reach their
+/// upper/lower bounds respectively. The search then stops in the middle
+/// segment at t=2, before coordinate 2 reaches its upper bound. Coordinate
+/// 3 is completely unbounded and coordinate 4 is fixed.
+///
+/// Regenerate the golden output from the repository root with:
+///
+/// ```text
+/// gfortran -O0 -o cauchy_ref ref/Cauchy.f
+/// ./cauchy_ref
+/// ```
+///
+/// The reference run reports info=0 and nseg=3, with
+/// xcp=[0.5,-0.75,2,2,2], d=[0,0,1,1,0], and
+/// iwhere=[2,1,0,-1,3].
+#[test]
+fn g17_fortran_cauchy_golden_mixed_bounds_and_intermediate_stop() {
+    let x = [
+        scalar(0.0),
+        scalar(0.0),
+        scalar(0.0),
+        scalar(0.0),
+        scalar(2.0),
+    ];
+    let g = [
+        scalar(-1.0),
+        scalar(1.0),
+        scalar(-1.0),
+        scalar(-1.0),
+        scalar(7.0),
+    ];
+
+    // Fortran nbd=[3,1,3,0,2] respectively means upper only, lower only,
+    // upper only, unbounded, and l=u fixed.
+    let bounds = [
+        Bound::upper(scalar(0.5)),
+        Bound::lower(scalar(-0.75)),
+        Bound::upper(scalar(3.0)),
+        Bound::unbounded(),
+        Bound::both(scalar(2.0), scalar(2.0)),
+    ];
+
+    let mut bfgs = LimitedMemBfgsMat::<true>::new(1, x.len());
+    bfgs.set_theta_for_test(scalar(0.5));
+    assert_eq!(bfgs.num_corrections(), 0);
+
+    let mut search = CauchySearch::new(x.len(), 1);
+    let mut state = [
+        VariableState::FreeBounded,
+        VariableState::FreeBounded,
+        VariableState::FreeBounded,
+        VariableState::FreeUnbounded,
+        VariableState::Fixed,
+    ];
+
+    // The Fortran driver obtains this value with projgr: it is the infinity
+    // norm of the projected gradient, not the Euclidean norm of g.
+    let (xcp, c) = run_cauchy(&mut search, &bfgs, &bounds, &x, &g, scalar(1.0), &mut state);
+
+    // Golden output from ref/Cauchy.f (same double-precision input data).
+    let expected_xcp = [
+        scalar(0.5),
+        scalar(-0.75),
+        scalar(2.0),
+        scalar(2.0),
+        scalar(2.0),
+    ];
+    let expected_direction = [
+        scalar(0.0),
+        scalar(0.0),
+        scalar(1.0),
+        scalar(1.0),
+        scalar(0.0),
+    ];
+
+    assert_cauchy_slice_close(&xcp, &expected_xcp);
+    assert_cauchy_slice_close(search.direction(), &expected_direction);
+
+    // Fortran iwhere=[2,1,0,-1,3].
+    assert_eq!(
+        state,
+        [
+            VariableState::AtUpperBound,
+            VariableState::AtLowerBound,
+            VariableState::FreeBounded,
+            VariableState::FreeUnbounded,
+            VariableState::Fixed,
+        ]
+    );
+
+    // col=0 => c has length zero. Coordinate 2's breakpoint at t=3 remains
+    // pending because the GCP is found at t=2.
+    assert!(c.is_empty());
+    assert_eq!(search.breakpoint_heap_len(), 1);
+
+    // Independent sanity checks for the fixture's piecewise geometry.
+    for (index, bound) in bounds.iter().enumerate() {
+        if let Some(lower) = bound.lower {
+            assert!(xcp[index] >= lower);
+        }
+        if let Some(upper) = bound.upper {
+            assert!(xcp[index] <= upper);
+        }
+        assert!(xcp[index].is_finite());
+    }
 }
