@@ -2,7 +2,8 @@ use crate::shared::exception::LbfgsError;
 use crate::shared::numeric::{FeatureType, ScalarType};
 
 pub(crate) trait LineSearch {
-    /// Returns the number of function evaluations on success.
+    /// Perform a line search that finds a step length `α > 0`
+    /// along the search direction `d`
     fn search(
         &mut self,
         xp: &[FeatureType],
