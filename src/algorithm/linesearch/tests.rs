@@ -1,7 +1,9 @@
+use std::sync::Arc;
+
 use crate::algorithm::linesearch::backtracking::BacktrackingLineSearch;
 use crate::algorithm::linesearch::bracketing::BracketingLineSearch;
 use crate::algorithm::linesearch::linesearch::LineSearch;
-use crate::algorithm::loss::loss::LossFunc;
+use crate::algorithm::loss::loss::Objective;
 use crate::infra::data::dataset::Dataset;
 use crate::infra::data::dense::DenseDataset;
 use crate::shared::exception::LbfgsError;
@@ -80,38 +82,41 @@ fn build_iris_dataset() -> DenseDataset {
     DenseDataset::new(x_data, y, n, ncols, false).unwrap()
 }
 
-/// Quadratic loss: f(w) = 0.5 * w·w, ∇f(w) = w. Data-independent.
-pub struct QuadraticLoss;
+/// Quadratic objective:
+///
+/// f(w) = 0.5 * ||w||^2 / n_samples
+/// grad(w) = w / n_samples
+///
+/// The scaling context is owned by the objective itself.
+pub struct QuadraticLoss {
+    inv_n_samples: ScalarType,
+}
 
 impl QuadraticLoss {
-    pub fn new() -> Self {
-        Self
+    pub fn new(n_samples: usize) -> Self {
+        assert!(n_samples > 0, "n_samples must be positive");
+
+        Self {
+            inv_n_samples: 1.0 as ScalarType / n_samples as ScalarType,
+        }
     }
 }
 
-impl LossFunc for QuadraticLoss {
+impl Objective for QuadraticLoss {
     fn evaluate_with_gradient(
         &mut self,
-        dataset: &dyn Dataset,
         w: &[FeatureType],
         grad: &mut [FeatureType],
     ) -> ScalarType {
         grad.fill(0.0);
-        let n: usize = dataset.nrows();
-        let inv_n: ScalarType = 1.0 as ScalarType / n as ScalarType;
+        let n: usize = w.len();
         let w_dot_w: ScalarType = w.iter().map(|&wi| wi * wi).sum();
-        let loss = 0.5 * w_dot_w * inv_n;
         for i in 0..w.len() {
-            grad[i] += w[i] * inv_n;
+            grad[i] = w[i] * self.inv_n_samples;
         }
-        loss
-    }
-}
 
-fn dummy_dataset(n_features: usize, n_samples: usize) -> DenseDataset {
-    let x_data = vec![0.0 as FeatureType; n_features * n_samples];
-    let y_data = vec![0.0 as LabelType; n_samples];
-    DenseDataset::new(x_data, y_data, n_samples, n_features, false).unwrap()
+        0.5 * w_dot_w * self.inv_n_samples
+    }
 }
 
 fn default_params(condition: LineSearchCondition) -> LineSearchParam {
@@ -175,21 +180,14 @@ enum Algo {
 }
 
 impl Algo {
-    fn make(
-        self,
-        n_features: usize,
-        n_samples: usize,
-        params: LineSearchParam,
-    ) -> Box<dyn LineSearch> {
+    fn make(self, n_samples: usize, params: LineSearchParam) -> Box<dyn LineSearch> {
         match self {
             Algo::Backtracking => Box::new(BacktrackingLineSearch::new(
-                Box::new(dummy_dataset(n_features, n_samples)),
-                Box::new(QuadraticLoss::new()),
+                Box::new(QuadraticLoss::new(n_samples)),
                 params,
             )),
             Algo::Bracketing => Box::new(BracketingLineSearch::new(
-                Box::new(dummy_dataset(n_features, n_samples)),
-                Box::new(QuadraticLoss::new()),
+                Box::new(QuadraticLoss::new(n_samples)),
                 params,
             )),
         }
@@ -518,11 +516,8 @@ mod cases {
     // ── Dimensions ──
 
     pub fn run_dim_test(algo: Algo, n_features: usize, n_samples: usize) {
-        let mut ls = algo.make(
-            n_features,
-            n_samples,
-            default_params(LineSearchCondition::Armijo),
-        );
+        let mut ls = algo.make(n_samples, default_params(LineSearchCondition::Armijo));
+
         let xp = vec![10.0; n_features];
         let d = vec![-1.0; n_features];
         let mut fix = SearchFixture::new(xp, d, 1.0, n_samples);
@@ -540,7 +535,7 @@ macro_rules! linesearch_suite {
             use super::*;
 
             fn make(params: LineSearchParam) -> Box<dyn LineSearch> {
-                $algo.make(2, 1, params)
+                $algo.make(1, params)
             }
 
             // ── contract ──
@@ -855,7 +850,7 @@ mod cpp_reference {
     #[test]
     fn iris_logloss_wolfe_matches_cpp() {
         let dataset = build_iris_dataset();
-        let loss_fn = LogLoss::new();
+        let objective = LogLoss::new(Arc::new(dataset));
 
         let params = LineSearchParam {
             dec_factor: 0.5,
@@ -869,7 +864,7 @@ mod cpp_reference {
             condition: LineSearchCondition::Wolfe,
         };
 
-        let mut ls = BacktrackingLineSearch::new(Box::new(dataset), Box::new(loss_fn), params);
+        let mut ls = BacktrackingLineSearch::new(Box::new(objective), params);
 
         let tol: ScalarType = 1e-5;
 
