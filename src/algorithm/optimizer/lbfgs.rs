@@ -1,16 +1,14 @@
 use super::optimizer::Optimizer;
 
+use crate::algorithm::bfgs::matrix::LimitedMemBfgsMat;
 use crate::algorithm::linesearch::backtracking::BacktrackingLineSearch;
 use crate::algorithm::linesearch::bracketing::BracketingLineSearch;
 use crate::algorithm::linesearch::linesearch::LineSearch;
-use crate::algorithm::loss::logistic::LogLoss;
-use crate::algorithm::loss::loss::LossFunc;
-use crate::infra::data::dataset::Dataset;
-use crate::infra::math::bfgs_mat::LimitedMemBfgsMat;
+use crate::algorithm::loss::loss::Objective;
 use crate::infra::math::vec_ops::{vec_diff, vec_ncpy, vec_norm2};
 use crate::shared::exception::{LbfgsError, LbfgsStatus};
 use crate::shared::numeric::ScalarType;
-use crate::shared::parameter::{LbfgsParams, LineSearchPolicy, LossType};
+use crate::shared::parameter::{LbfgsParams, LineSearchPolicy};
 
 pub(crate) struct LBFGS {
     lbfgs_params: LbfgsParams,
@@ -33,8 +31,8 @@ impl LBFGS {
 }
 
 impl Optimizer for LBFGS {
-    fn optimize(&mut self, dataset: Box<dyn Dataset>) -> Result<LbfgsStatus, LbfgsError> {
-        let n_features: usize = dataset.ncols();
+    fn optimize(&mut self, mut objective: Box<dyn Objective>) -> Result<LbfgsStatus, LbfgsError> {
+        let n_features = self.x0.len();
         self.loss_history.clear();
 
         // Copy params out
@@ -43,7 +41,6 @@ impl Optimizer for LBFGS {
         let max_iters = self.lbfgs_params.max_iters;
         let mem_size = self.lbfgs_params.mem_size;
         let past = self.lbfgs_params.past;
-        let loss_type = self.lbfgs_params.loss;
         let linesearch_policy = self.lbfgs_params.linesearch_policy;
         let linesearch_params = self.lbfgs_params.linesearch_params;
         let verbose = self.lbfgs_params.verbose;
@@ -51,7 +48,7 @@ impl Optimizer for LBFGS {
         // Copy weight vector x from initialize x0
         let mut x: Vec<ScalarType> = self.x0.clone();
 
-        // Limited-memory BFGS matrix (two-loop H·v via apply_hv)
+        // Limited-memory BFGS matrix
         let mut hessian = LimitedMemBfgsMat::<false>::new(mem_size, n_features);
 
         // Define intermediate variables: previous x, gradient, previous gradient, directions
@@ -60,24 +57,17 @@ impl Optimizer for LBFGS {
         let mut gp: Vec<ScalarType> = vec![0.0; n_features];
         let mut d: Vec<ScalarType> = vec![0.0; n_features];
 
-        // Build loss function, evaluate loss/gradient at the initial point
-        let mut loss_fn: Box<dyn LossFunc> = match loss_type {
-            LossType::LogLoss => Box::new(LogLoss::new()),
-        };
-        let mut fx: ScalarType = loss_fn.evaluate_with_gradient(&*dataset, &x, &mut g);
+        // Evaluate the loss/gradient of objective at the initial point
+        let mut fx: ScalarType = objective.evaluate_with_gradient(&x, &mut g);
 
         // Build line search
         let mut ls: Box<dyn LineSearch> = match linesearch_policy {
-            LineSearchPolicy::Backtracking => Box::new(BacktrackingLineSearch::new(
-                dataset,
-                loss_fn,
-                linesearch_params,
-            )),
-            LineSearchPolicy::Bracketing => Box::new(BracketingLineSearch::new(
-                dataset,
-                loss_fn,
-                linesearch_params,
-            )),
+            LineSearchPolicy::Backtracking => {
+                Box::new(BacktrackingLineSearch::new(objective, linesearch_params))
+            }
+            LineSearchPolicy::Bracketing => {
+                Box::new(BracketingLineSearch::new(objective, linesearch_params))
+            }
         };
 
         // Define a vector for storing past function value
