@@ -1,5 +1,7 @@
+use std::sync::Arc;
+
 use super::logistic::LogLoss;
-use super::loss::LossFunc;
+use super::loss::Objective;
 
 use crate::infra::data::dense::DenseDataset;
 use crate::shared::numeric::{FeatureType, LabelType, ScalarType};
@@ -51,18 +53,19 @@ fn iris_tolerance() -> ScalarType {
 }
 
 /// Build a dataset from explicit rows.
-fn make_dataset(x_rows: &[&[FeatureType]], y: &[LabelType]) -> DenseDataset {
+fn make_dataset(x_rows: &[&[FeatureType]], y: &[LabelType]) -> Arc<DenseDataset> {
     let ncols = x_rows[0].len();
     let nrows = x_rows.len();
     let mut x_data = Vec::with_capacity(nrows * ncols);
     for row in x_rows {
         x_data.extend_from_slice(row);
     }
-    DenseDataset::new(x_data, y.to_vec(), nrows, ncols, false).unwrap()
+
+    Arc::new(DenseDataset::new(x_data, y.to_vec(), nrows, ncols, false).unwrap())
 }
 
 /// Build the Iris binary classification dataset.
-fn build_iris_dataset() -> DenseDataset {
+fn build_iris_dataset() -> Arc<DenseDataset> {
     // Feature 0: sepal_length (150 values, column-major in C++ source)
     let sepal_length: &[FeatureType] = &[
         5.1, 4.9, 4.7, 4.6, 5.0, 5.4, 4.6, 5.0, 4.4, 4.9, 5.4, 4.8, 4.8, 4.3, 5.8, 5.7, 5.4, 5.1,
@@ -128,7 +131,7 @@ fn build_iris_dataset() -> DenseDataset {
         x_data.push(petal_width[i]);
     }
 
-    DenseDataset::new(x_data, y, n, ncols, false).unwrap()
+    Arc::new(DenseDataset::new(x_data, y, n, ncols, false).unwrap())
 }
 
 // T4 — evaluate_with_gradient integration
@@ -146,7 +149,7 @@ mod with_gradient {
         let w = vec![0.5, -0.5];
 
         // Manual computation
-        let mut loss = LogLoss::new();
+        let mut loss = LogLoss::new(ds.clone());
         let y_hat = (1.0 * 0.5 + 2.0 * (-0.5)) as ScalarType; // = -0.5
         let l_manual = evaluate(y_hat, 1.0);
         let d = derivate(y_hat, 1.0);
@@ -154,7 +157,7 @@ mod with_gradient {
 
         // Via evaluate_with_gradient
         let mut grad = vec![0.0; 2];
-        let l_api = loss.evaluate_with_gradient(&ds, &w, &mut grad);
+        let l_api = loss.evaluate_with_gradient(&w, &mut grad);
 
         assert!(
             (l_api - l_manual).abs() < epsilon(),
@@ -182,7 +185,7 @@ mod with_gradient {
 
         // Manual: accumulate per-sample contributions, then divide by n to
         // match the function's averaged output.
-        let mut loss = LogLoss::new();
+        let mut loss = LogLoss::new(ds.clone());
         let inv_n: ScalarType = 1.0 / 3.0;
         let mut l_manual = 0.0;
         let mut g_manual = vec![0.0; 2];
@@ -199,7 +202,7 @@ mod with_gradient {
         }
 
         let mut grad = vec![0.0; 2];
-        let l_api = loss.evaluate_with_gradient(&ds, &w, &mut grad);
+        let l_api = loss.evaluate_with_gradient(&w, &mut grad);
 
         assert!(
             (l_api - l_manual).abs() < epsilon(),
@@ -225,8 +228,8 @@ mod with_gradient {
         let w = vec![0.0, 0.0];
 
         let mut grad = vec![0.0; 2];
-        let mut loss = LogLoss::new();
-        let _l = loss.evaluate_with_gradient(&ds, &w, &mut grad);
+        let mut loss = LogLoss::new(ds.clone());
+        let _l = loss.evaluate_with_gradient(&w, &mut grad);
 
         // d_0 = -1*0.5 = -0.5; d_1 = -(-1)*0.5 = 0.5
         // grad = (-0.5 + 0.5) * [1,1] = [0, 0]
@@ -257,11 +260,11 @@ mod with_gradient {
 
         let w: Vec<FeatureType> = vec![1.0, 1.0, 1.0, 1.0];
 
-        let mut loss = LogLoss::new();
+        let mut loss = LogLoss::new(ds.clone());
         let mut grad = vec![0.0 as FeatureType; 4];
         // evaluate_with_gradient now applies inv_n_samples internally —
         // its return value and grad are already averaged over n_samples.
-        let mean_loss = loss.evaluate_with_gradient(&ds, &w, &mut grad);
+        let mean_loss = loss.evaluate_with_gradient(&w, &mut grad);
 
         println!("iris t4_5 — mean_loss = {mean_loss:.6}  (expected 5.99602)");
         println!(
@@ -309,17 +312,17 @@ mod lbfgs_robustness {
         let y: &[LabelType] = &[1.0, 1.0, -1.0, -1.0];
         let ds = make_dataset(x, y);
 
-        let mut loss = LogLoss::new();
+        let mut loss = LogLoss::new(ds.clone());
         let mut w = vec![0.0, 0.0];
 
         let l0 = {
             let mut g = vec![0.0; 2];
-            loss.evaluate_with_gradient(&ds, &w, &mut g)
+            loss.evaluate_with_gradient(&w, &mut g)
         };
 
         // Compute gradient at w=0
         let mut g = vec![0.0; 2];
-        loss.evaluate_with_gradient(&ds, &w, &mut g);
+        loss.evaluate_with_gradient(&w, &mut g);
 
         // Take a small step in the negative gradient direction
         let lr = 0.1 as ScalarType;
@@ -329,7 +332,7 @@ mod lbfgs_robustness {
 
         let l1 = {
             let mut g_tmp = vec![0.0; 2];
-            loss.evaluate_with_gradient(&ds, &w, &mut g_tmp)
+            loss.evaluate_with_gradient(&w, &mut g_tmp)
         };
 
         assert!(
@@ -351,9 +354,9 @@ mod lbfgs_robustness {
         let ds = make_dataset(x, y);
         let w = vec![-1.0, 0.0];
 
-        let mut loss = LogLoss::new();
+        let mut loss = LogLoss::new(ds.clone());
         let mut grad = vec![0.0; 2];
-        loss.evaluate_with_gradient(&ds, &w, &mut grad);
+        loss.evaluate_with_gradient(&w, &mut grad);
 
         // grad[0] should be negative (so -lr*grad[0] > 0, increasing w[0])
         assert!(
@@ -373,9 +376,9 @@ mod lbfgs_robustness {
         let ds = make_dataset(x, y);
         let w = vec![1e3, -1e3];
 
-        let mut loss = LogLoss::new();
+        let mut loss = LogLoss::new(ds.clone());
         let mut grad = vec![0.0; 2];
-        let l = loss.evaluate_with_gradient(&ds, &w, &mut grad);
+        let l = loss.evaluate_with_gradient(&w, &mut grad);
 
         assert!(l.is_finite(), "loss not finite at large weights: {l}");
         for j in 0..2 {
@@ -391,22 +394,22 @@ mod lbfgs_robustness {
         let y: &[LabelType] = &[1.0, 1.0, -1.0];
         let ds = make_dataset(x, y);
 
-        let mut loss = LogLoss::new();
+        let mut loss = LogLoss::new(ds.clone());
         let w_a = vec![-1.0, 0.5];
         let w_b = vec![0.0, 0.0]; // midpoint
         let w_c = vec![1.0, -0.5];
 
         let l_a = {
             let mut g = vec![0.0; 2];
-            loss.evaluate_with_gradient(&ds, &w_a, &mut g)
+            loss.evaluate_with_gradient(&w_a, &mut g)
         };
         let l_b = {
             let mut g = vec![0.0; 2];
-            loss.evaluate_with_gradient(&ds, &w_b, &mut g)
+            loss.evaluate_with_gradient(&w_b, &mut g)
         };
         let l_c = {
             let mut g = vec![0.0; 2];
-            loss.evaluate_with_gradient(&ds, &w_c, &mut g)
+            loss.evaluate_with_gradient(&w_c, &mut g)
         };
 
         assert!(
