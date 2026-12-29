@@ -1,14 +1,17 @@
-use super::loss::LossFunc;
+use std::sync::Arc;
 
+use super::loss::Objective;
 use crate::infra::data::dataset::Dataset;
 use crate::infra::math::vec_ops::{vec_dot, vec_scale_inplace, vec_scaled_add_inplace};
 use crate::shared::numeric::{FeatureType, LabelType, ScalarType};
 
-pub(crate) struct LogLoss;
+pub(crate) struct LogLoss {
+    dataset: Arc<dyn Dataset>,
+}
 
 impl LogLoss {
-    pub fn new() -> Self {
-        Self {}
+    pub fn new(dataset: Arc<dyn Dataset>) -> Self {
+        Self { dataset }
     }
 
     /// Compute loss for a single sample
@@ -40,16 +43,11 @@ impl LogLoss {
     }
 }
 
-impl LossFunc for LogLoss {
-    fn evaluate_with_gradient(
-        &mut self,
-        dataset: &dyn Dataset,
-        w: &[ScalarType],
-        grad: &mut [ScalarType],
-    ) -> ScalarType {
-        let n_samples: usize = dataset.nrows();
-        let n_features: usize = dataset.ncols();
-        let inv_n_samples: ScalarType = 1.0 as ScalarType / n_samples as ScalarType;
+impl Objective for LogLoss {
+    fn evaluate_with_gradient(&mut self, w: &[ScalarType], grad: &mut [ScalarType]) -> ScalarType {
+        let n_samples = self.dataset.nrows();
+        let n_features = self.dataset.ncols();
+        let inv_n_samples = 1.0 as ScalarType / n_samples as ScalarType;
 
         let mut loss: ScalarType = 0.0;
         let mut row_buf: Vec<ScalarType> = vec![0.0; n_features];
@@ -57,13 +55,13 @@ impl LossFunc for LogLoss {
         grad.fill(0.0);
         for i in 0..n_samples {
             // Get i-th row sample
-            dataset.fill_x_row(i, &mut row_buf);
+            self.dataset.fill_x_row(i, &mut row_buf);
 
             // Compute h_hat = dot(x_i, w)
-            let y_hat: ScalarType = vec_dot(&row_buf, w);
+            let y_hat = vec_dot(&row_buf, w);
 
             // Get relative label
-            let y_true = dataset.y_row(i);
+            let y_true = self.dataset.y_row(i);
 
             // acc_loss += loss
             loss += self.evaluate(y_hat, y_true);
