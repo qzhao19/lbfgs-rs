@@ -1,32 +1,23 @@
 use super::linesearch::LineSearch;
 
-use crate::algorithm::loss::loss::LossFunc;
-use crate::infra::data::dataset::Dataset;
+use crate::algorithm::loss::loss::Objective;
 use crate::infra::math::vec_ops::{vec_dot, vec_scaled_add};
 use crate::shared::exception::LbfgsError;
 use crate::shared::numeric::{FeatureType, ScalarType};
 use crate::shared::parameter::{LineSearchCondition, LineSearchParam};
 
 pub(crate) struct BracketingLineSearch {
-    /// Dataset reference owned by linesearch
-    pub dataset: Box<dyn Dataset>,
-
-    /// Loss function
-    pub loss_fn: Box<dyn LossFunc>,
+    /// Objective function
+    pub objective: Box<dyn Objective>,
 
     /// Linesearch hyperparameters
     pub linesearch_params: LineSearchParam,
 }
 
 impl BracketingLineSearch {
-    pub fn new(
-        dataset: Box<dyn Dataset>,
-        loss_fn: Box<dyn LossFunc>,
-        linesearch_params: LineSearchParam,
-    ) -> Self {
+    pub fn new(objective: Box<dyn Objective>, linesearch_params: LineSearchParam) -> Self {
         Self {
-            dataset,
-            loss_fn,
+            objective,
             linesearch_params,
         }
     }
@@ -62,16 +53,16 @@ impl LineSearch for BracketingLineSearch {
         let dg_test = self.linesearch_params.ftol * dg_init;
 
         // Bracketing interval [stepsize_lo, stepsize_hi]
-        let mut stepsize_hi: ScalarType = ScalarType::INFINITY;
-        let mut stepsize_lo: ScalarType = 0.0;
+        let mut stepsize_hi = ScalarType::INFINITY;
+        let mut stepsize_lo = 0.0;
 
-        let mut count: usize = 0;
+        let mut count = 0usize;
         loop {
             // x_{k+1} = x_k + stepsize * d_k
             vec_scaled_add(d, xp, *stepsize, x);
 
             // Compute acc loss and gradient at the new X
-            *fx = self.loss_fn.evaluate_with_gradient(&*self.dataset, x, g);
+            *fx = self.objective.evaluate_with_gradient(x, g);
 
             // Increment iteration
             count += 1;
@@ -85,7 +76,7 @@ impl LineSearch for BracketingLineSearch {
                     return Ok(count);
                 }
 
-                let dg: ScalarType = vec_dot(d, g);
+                let dg = vec_dot(d, g);
                 if dg < self.linesearch_params.wolfe * dg_init {
                     // Wolfe condition not satisfied - step too small, raise lower bound
                     stepsize_lo = *stepsize;
