@@ -1,9 +1,9 @@
-use crate::infra::data::dataset::Dataset;
+use crate::algorithm::loss::loss::Objective;
 use crate::shared::exception::{LbfgsError, LbfgsStatus};
 use crate::shared::numeric::ScalarType;
 
 pub(crate) trait Optimizer {
-    fn optimize(&mut self, dataset: Box<dyn Dataset>) -> Result<LbfgsStatus, LbfgsError>;
+    fn optimize(&mut self, objective: Box<dyn Objective>) -> Result<LbfgsStatus, LbfgsError>;
 
     fn get_weight(&self) -> Vec<ScalarType>;
 
