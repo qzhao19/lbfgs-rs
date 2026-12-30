@@ -7,14 +7,14 @@ use crate::shared::numeric::{FeatureType, LabelType};
 fn rectangular_3x2(cache: bool) -> DenseDataset {
     let x = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
     let y = vec![10.0, 20.0, 30.0];
-    DenseDataset::new(x, y, 3, 2, cache).unwrap()
+    DenseDataset::new(x, y, 3, 2, cache)
 }
 
 /// Build a 2×2 row-major dataset: [[1,2], [3,4]]
 fn square_2x2(cache: bool) -> DenseDataset {
     let x = vec![1.0, 2.0, 3.0, 4.0];
     let y = vec![0.0, 1.0];
-    DenseDataset::new(x, y, 2, 2, cache).unwrap()
+    DenseDataset::new(x, y, 2, 2, cache)
 }
 
 mod construction {
@@ -40,7 +40,7 @@ mod construction {
     fn t1_3_single_row_many_features() {
         let x: Vec<FeatureType> = (0..100).map(|i| i as FeatureType).collect();
         let y = vec![1.0];
-        let ds = DenseDataset::new(x, y, 1, 100, false).unwrap();
+        let ds = DenseDataset::new(x, y, 1, 100, false);
         assert_eq!(ds.nrows(), 1);
         assert_eq!(ds.ncols(), 100);
     }
@@ -49,37 +49,41 @@ mod construction {
     fn t1_4_many_samples_single_feature() {
         let x: Vec<FeatureType> = (0..100).map(|i| i as FeatureType).collect();
         let y: Vec<LabelType> = (0..100).map(|_| 1.0).collect();
-        let ds = DenseDataset::new(x, y, 100, 1, false).unwrap();
+        let ds = DenseDataset::new(x, y, 100, 1, false);
         assert_eq!(ds.nrows(), 100);
         assert_eq!(ds.ncols(), 1);
         assert_eq!(ds.x_row(42), &[42.0]);
     }
 
     #[test]
+    #[should_panic(expected = "x_data length must equal nrows * ncols")]
     fn t1_5_x_data_too_small() {
         let x = vec![1.0, 2.0];
         let y = vec![0.0, 1.0];
-        assert!(DenseDataset::new(x, y, 2, 2, false).is_err());
+
+        let _ = DenseDataset::new(x, y, 2, 2, false);
     }
 
     #[test]
     fn t1_6_x_data_exact_size() {
         let x = vec![1.0, 2.0, 3.0, 4.0];
         let y = vec![0.0, 1.0];
-        let ds = DenseDataset::new(x, y, 2, 2, false).unwrap();
+        let ds = DenseDataset::new(x, y, 2, 2, false);
         assert_eq!(ds.x_row(0), &[1.0, 2.0]);
     }
 
     #[test]
+    #[should_panic(expected = "y_data length must equal nrows")]
     fn t1_7_y_data_too_small() {
         let x = vec![1.0, 2.0, 3.0, 4.0];
         let y = vec![0.0];
-        assert!(DenseDataset::new(x, y, 2, 2, false).is_err());
+
+        let _ = DenseDataset::new(x, y, 2, 2, false);
     }
 
     #[test]
     fn t1_8_empty_dataset() {
-        let ds = DenseDataset::new(vec![], vec![], 0, 0, false).unwrap();
+        let ds = DenseDataset::new(vec![], vec![], 0, 0, false);
         assert_eq!(ds.nrows(), 0);
         assert_eq!(ds.ncols(), 0);
     }
@@ -134,7 +138,7 @@ mod metadata {
     fn t2_7_data_slice_matches_construction_input() {
         let x = vec![7.0, 8.0, 9.0, 10.0];
         let y = vec![100.0, 200.0];
-        let ds = DenseDataset::new(x.clone(), y.clone(), 2, 2, false).unwrap();
+        let ds = DenseDataset::new(x.clone(), y.clone(), 2, 2, false);
         assert_eq!(ds.x_data(), &x[..]);
         assert_eq!(ds.y_data(), &y[..]);
     }
@@ -355,7 +359,7 @@ mod numeric_precision {
     fn t6_1_f64_exact_roundtrip() {
         let values = vec![1.0, -0.5, 1e-10, 0.0];
         let n = values.len();
-        let ds = DenseDataset::new(values.clone(), values.clone(), n, 1, false).unwrap();
+        let ds = DenseDataset::new(values.clone(), values.clone(), n, 1, false);
         for i in 0..n {
             assert_eq!(ds.x_row(i)[0], values[i]);
             assert_eq!(ds.y_row(i), values[i]);
@@ -377,7 +381,7 @@ mod numeric_precision {
     fn t6_3_all_zeros_no_panic() {
         let x = vec![0.0; 100];
         let y = vec![0.0; 10];
-        let ds = DenseDataset::new(x, y, 10, 10, true).unwrap();
+        let ds = DenseDataset::new(x, y, 10, 10, true);
         let mut buf = vec![1.0; 10];
         ds.fill_x_row(0, &mut buf);
         assert_eq!(buf, vec![0.0; 10]);
