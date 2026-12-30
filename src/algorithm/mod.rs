@@ -1,3 +1,4 @@
+pub mod bfgs;
 pub mod linesearch;
-pub mod loss;
+pub mod objective;
 pub mod optimizer;
