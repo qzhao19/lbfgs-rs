@@ -1,13 +1,17 @@
 use crate::shared::numeric::{FeatureType, LabelType};
 
-pub(crate) trait Dataset {
+/// Read-only view of a training dataset
+pub trait Dataset {
+    /// Number of samples
     fn nrows(&self) -> usize;
+
+    /// Number of features per sampl
     fn ncols(&self) -> usize;
 
-    // Fill `buffer` with the i‑th instance row.
+    // Fill `buffer` with the i‑th instance row
     fn fill_x_row(&self, i: usize, buf: &mut [FeatureType]);
 
-    // Fill `buffer` with the j‑th feature col.
+    // Fill `buffer` with the j‑th feature col
     fn fill_x_col(&self, j: usize, buff: &mut [FeatureType]);
 
     // Return i-th index
