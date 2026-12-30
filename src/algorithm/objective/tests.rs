@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::logistic::LogLoss;
-use super::loss::Objective;
+use super::objective::Objective;
 
 use crate::infra::data::dense::DenseDataset;
 use crate::shared::numeric::{FeatureType, LabelType, ScalarType};
