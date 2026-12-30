@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::algorithm::linesearch::backtracking::BacktrackingLineSearch;
 use crate::algorithm::linesearch::bracketing::BracketingLineSearch;
 use crate::algorithm::linesearch::linesearch::LineSearch;
-use crate::algorithm::loss::loss::Objective;
+use crate::algorithm::objective::objective::Objective;
 use crate::infra::data::dataset::Dataset;
 use crate::infra::data::dense::DenseDataset;
 use crate::shared::exception::LbfgsError;
@@ -845,7 +845,7 @@ linesearch_suite!(bracketing, Algo::Bracketing);
 #[cfg(feature = "f64")]
 mod cpp_reference {
     use super::*;
-    use crate::algorithm::loss::logistic::LogLoss;
+    use crate::algorithm::objective::logistic::LogLoss;
 
     #[test]
     fn iris_logloss_wolfe_matches_cpp() {
