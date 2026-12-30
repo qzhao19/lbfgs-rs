@@ -4,7 +4,7 @@ use crate::algorithm::bfgs::matrix::LimitedMemBfgsMat;
 use crate::algorithm::linesearch::backtracking::BacktrackingLineSearch;
 use crate::algorithm::linesearch::bracketing::BracketingLineSearch;
 use crate::algorithm::linesearch::linesearch::LineSearch;
-use crate::algorithm::loss::loss::Objective;
+use crate::algorithm::objective::objective::Objective;
 use crate::infra::math::vec_ops::{vec_diff, vec_ncpy, vec_norm2};
 use crate::shared::exception::{LbfgsError, LbfgsStatus};
 use crate::shared::numeric::ScalarType;
