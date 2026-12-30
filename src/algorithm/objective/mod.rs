@@ -1,6 +1,5 @@
 pub mod logistic;
-pub mod loss;
+pub mod objective;
 
-// ── Test module ──
 #[cfg(test)]
 mod tests;
