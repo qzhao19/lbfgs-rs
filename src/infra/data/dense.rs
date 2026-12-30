@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use super::dataset::Dataset;
 use crate::shared::numeric::{FeatureType, LabelType};
 
@@ -20,22 +22,25 @@ impl DenseDataset {
         nrows: usize,
         ncols: usize,
         enable_cache: bool,
-    ) -> Result<Self, String> {
-        if x_data.len() < nrows * ncols {
-            return Err(format!(
-                "x_data length {} < nrows * ncols ({})",
-                x_data.len(),
-                nrows * ncols
-            ));
-        }
+    ) -> Self {
+        let expected_x_len = nrows
+            .checked_mul(ncols)
+            .expect("nrows * ncols overflows usize");
 
-        if y_data.len() < nrows {
-            return Err(format!(
-                "y_data length {} < nrows ({})",
-                y_data.len(),
-                nrows
-            ));
-        }
+        assert_eq!(
+            x_data.len(),
+            expected_x_len,
+            "x_data length must equal nrows * ncols (nrows = {}, ncols = {})",
+            nrows,
+            ncols
+        );
+
+        assert_eq!(
+            y_data.len(),
+            nrows,
+            "y_data length must equal nrows (nrows = {})",
+            nrows
+        );
 
         let x_col_cache = if enable_cache {
             Some(build_col_cache(&x_data, nrows, ncols))
@@ -43,13 +48,13 @@ impl DenseDataset {
             None
         };
 
-        return Ok(Self {
+        Self {
             x_data,
             y_data,
             nrows,
             ncols,
             x_col_cache,
-        });
+        }
     }
 
     #[inline]
@@ -73,7 +78,7 @@ impl DenseDataset {
         }
     }
 
-    /// Fill buffer with the i-th feature row.
+    /// Fill buffer with the i-th feature row
     #[inline]
     pub fn fill_x_row(&self, i: usize, buf: &mut [FeatureType]) {
         buf.copy_from_slice(self.x_row(i));
@@ -139,15 +144,32 @@ impl Dataset for DenseDataset {
 }
 
 fn build_col_cache(x_data: &[FeatureType], nrows: usize, ncols: usize) -> Vec<FeatureType> {
-    let total: usize = nrows * ncols;
+    let total = nrows * ncols;
     let mut cache: Vec<FeatureType> = vec![0.0 as FeatureType; total];
 
     for r in 0..nrows {
         // Sequentially read the entire row
-        let x_row_ptr: usize = r * ncols;
+        let x_row_ptr = r * ncols;
         for c in 0..ncols {
             cache[c * nrows + r] = x_data[x_row_ptr + c];
         }
     }
     return cache;
+}
+
+/// Construct the default dense dataset behind the `Dataset` trait
+pub fn create_dense_dataset(
+    x_data: Vec<FeatureType>,
+    y_data: Vec<LabelType>,
+    nrows: usize,
+    ncols: usize,
+    enable_col_cache: bool,
+) -> Arc<dyn Dataset> {
+    Arc::new(DenseDataset::new(
+        x_data,
+        y_data,
+        nrows,
+        ncols,
+        enable_col_cache,
+    ))
 }
