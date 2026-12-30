@@ -1,4 +1,4 @@
-use crate::algorithm::loss::loss::Objective;
+use crate::algorithm::objective::objective::Objective;
 use crate::shared::exception::{LbfgsError, LbfgsStatus};
 use crate::shared::numeric::ScalarType;
 
