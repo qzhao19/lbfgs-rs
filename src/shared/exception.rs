@@ -67,6 +67,12 @@ pub(crate) enum LbfgsError {
     InvalidParameters,
     /// The current search direction increases the cost function value.
     IncreaseGradient,
+
+    /// The correction pair has non-positive or non-finite curvature.
+    InvalidCurvature,
+
+    /// Factorization of the compact BFGS matrix failed.
+    MatrixFactorizationFailed,
 }
 
 impl LbfgsError {
@@ -103,6 +109,12 @@ impl LbfgsError {
             }
             LbfgsError::IncreaseGradient => {
                 "the current search direction increases the cost function value"
+            }
+            LbfgsError::InvalidCurvature => {
+                "the correction pair has non-positive or non-finite curvature"
+            }
+            LbfgsError::MatrixFactorizationFailed => {
+                "factorization of the compact BFGS matrix failed"
             }
         }
     }
