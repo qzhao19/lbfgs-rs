@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use super::dataset::Dataset;
+use super::dataset::{Dataset, SharedDataset};
 use crate::shared::numeric::{FeatureType, LabelType};
 
 pub(crate) struct DenseDataset {
@@ -164,7 +164,7 @@ pub fn create_dense_dataset(
     nrows: usize,
     ncols: usize,
     enable_col_cache: bool,
-) -> Arc<dyn Dataset> {
+) -> SharedDataset {
     Arc::new(DenseDataset::new(
         x_data,
         y_data,
