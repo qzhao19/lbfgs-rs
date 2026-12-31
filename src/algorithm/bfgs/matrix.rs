@@ -2,16 +2,19 @@ use crate::infra::math::bunch_kaufman_ldlt::{
     BunchKaufmanLdlt, DecompositionStatus, TriangularPart,
 };
 use crate::infra::math::vec_ops::{vec_dot, vec_scale_inplace, vec_scaled_add_inplace};
+use crate::shared::exception::LbfgsError;
 use crate::shared::numeric::ScalarType;
 
 /// One slot of the limited-memory correction history: single (s, y) pair
-/// - Displacement vector: `s = x_{k+1} - x_k`,
-/// - Gradient difference: `y = g_{k+1} - g_k`
-/// - Curvature scalar: `ys = s'y` its curvature scalar
 #[derive(Clone, Debug)]
 struct LimitedMemCorrHistory {
+    /// Displacement vector `s = x_{k+1} - x_k`
     s: Vec<ScalarType>,
+
+    /// Gradient difference `y = g_{k+1} - g_k`
     y: Vec<ScalarType>,
+
+    /// Curvature scalar `ys = s'y` its curvature scalar
     ys: ScalarType,
 }
 
@@ -27,7 +30,7 @@ impl LimitedMemCorrHistory {
 
 /// The limited-memory BFGS matrix:
 ///     - correction-pair ring buffer
-///     - plus the compact-representation state required
+///     - compact-representation
 pub(crate) struct LimitedMemBfgsMat<const LBFGSB: bool> {
     // Ring buffer of correction-pair slots
     history: Vec<LimitedMemCorrHistory>,
@@ -81,17 +84,26 @@ impl<const LBFGSB: bool> LimitedMemBfgsMat<LBFGSB> {
     }
 
     /// Push one correction pair into the ring buffer, storing `ys = s'y`
-    pub(crate) fn add_correction(&mut self, s: &[ScalarType], y: &[ScalarType]) {
+    pub(crate) fn add_correction(
+        &mut self,
+        s: &[ScalarType],
+        y: &[ScalarType],
+    ) -> Result<(), LbfgsError> {
         debug_assert_eq!(s.len(), self.dim, "s length mismatch");
         debug_assert_eq!(y.len(), self.dim, "y length mismatch");
 
-        let loc = self.end;
+        let ys = vec_dot(y, s);
+        if !ys.is_finite() || ys <= 0.0 {
+            return Err(LbfgsError::InvalidCurvature);
+        }
 
+        // Slot where the correction pair was written this time
+        let loc = self.end;
         {
             let slot = &mut self.history[loc];
             slot.s.copy_from_slice(s);
             slot.y.copy_from_slice(y);
-            slot.ys = vec_dot(s, y);
+            slot.ys = ys;
         }
 
         self.end = (self.end + 1) % self.capacity;
@@ -100,19 +112,22 @@ impl<const LBFGSB: bool> LimitedMemBfgsMat<LBFGSB> {
         }
 
         if LBFGSB {
-            let ys = self.history[loc].ys;
+            // For L-BFGS-B, recompute θ = ||y||² / (sᵀy)
             let yy = vec_dot(y, y);
-            self.theta = yy / ys;
+            let theta = yy / ys;
 
-            self.update_compact_matrix(loc);
-            self.factorize_compact_matrix();
+            if !theta.is_finite() || theta <= 0.0 {
+                return Err(LbfgsError::InvalidCurvature);
+            }
+            self.theta = theta;
+            self.update_compact_matrix_and_factorize(loc)?;
         }
+
+        Ok(())
     }
 
     /// In-place two-loop recursion: `v <- H * v`
-    ///
-    /// Traverses the pairs newest → oldest using the write cursor `end`,
-    /// with `H_0 = gamma*I`, `gamma = ys/y'y` of the most recent pair
+    /// Traverses the pairs newest → oldest using the cursor `end`
     pub(crate) fn apply_hv(&self, d: &mut [ScalarType]) {
         let k = self.num_corrections;
         if k == 0 {
@@ -209,7 +224,7 @@ impl<const LBFGSB: bool> LimitedMemBfgsMat<LBFGSB> {
         out[k..active_len].copy_from_slice(&vpadded[m..(m + k)]);
     }
 
-    /// Fill `out` with b-th row of W = [Y, theta * S].
+    /// Fill `out` with b-th row of W = [Y, theta * S]
     pub(crate) fn copy_w_b(&self, b: usize, out: &mut [ScalarType]) {
         let k = self.num_corrections;
 
@@ -253,81 +268,68 @@ impl<const LBFGSB: bool> LimitedMemBfgsMat<LBFGSB> {
         (self.end + self.capacity - self.num_corrections) % self.capacity
     }
 
-    /// Refresh the permuted compact matrix K = M^{-1}
-    fn update_compact_matrix(&mut self, loc: usize) {
+    // Update K = M^-1 with the correction pair at `loc`, then refresh its BKLDL^T factorizatio
+    fn update_compact_matrix_and_factorize(&mut self, loc: usize) -> Result<(), LbfgsError> {
         let k = self.num_corrections;
         let m = self.capacity;
         let compact_len = 2 * m;
 
         // Copy -D
-        // D = diag((s_0'y_0, ..., s_{ncorr-1}'y_{ncorr-1)
+        // D = diag(s_0'y_0, ..., s_{ncorr-1}'y_{ncorr-1})
         let ys = self.history[loc].ys;
         self.compact_m_inv[loc * compact_len + loc] = -ys;
 
         // Update S`S
         for j in 0..k {
             let ss = vec_dot(&self.history[j].s, &self.history[loc].s);
+            // S`S is symetric
             self.compact_m_inv[(m + loc) * compact_len + (m + j)] = ss;
             self.compact_m_inv[(m + j) * compact_len + (m + loc)] = ss;
         }
 
         // Update L
+        //
         // L = [          0                                     ]
         //     [  s[1]'y[0]             0                       ]
         //     [  s[2]'y[0]     s[2]'y[1]                       ]
         //     ...
         //     [s[m-1]'y[0] ... ... ... ... ... s[m-1]'y[m-2]  0]
-        //
-        // L_next = [        0                                   ]
-        //          [s[2]'y[1]             0                     ]
-        //          [s[3]'y[1]     s[3]'y[2]                     ]
-        //          ...
-        //          [s[m]'y[1] ... ... ... ... ... s[m]'y[m-1]  0]
         if k >= m {
             for i in m..compact_len {
                 self.compact_m_inv[i * compact_len + loc] = 0.0;
             }
         }
 
-        // Compute the row associated with the newly written s vector
+        // Compute L row
         let mut yloc = (loc + m - 1) % m;
         for _ in 0..(k - 1) {
             let sy = vec_dot(&self.history[loc].s, &self.history[yloc].y);
 
-            // Lower-left L block: row m+loc, column yloc
             self.compact_m_inv[(m + loc) * compact_len + yloc] = sy;
             yloc = (yloc + m - 1) % m;
         }
-    }
 
-    fn factorize_compact_matrix(&mut self) {
-        let m = self.capacity;
-        let compact_len = 2 * m;
+        // Build the factorization input K, compact_m_inv
+        // always retains the original unscaled S'S
+        // 
+        // K = M`
+        let mut compact_k = self.compact_m_inv.clone();
 
         for r in m..compact_len {
             for c in m..compact_len {
-                self.compact_m_inv[r * compact_len + c] /= self.theta;
+                compact_k[r * compact_len + c] *= self.theta;
             }
         }
 
         // Factorize K = M^{-1}
-        let status = self.compact_m_solver.compute(
-            &self.compact_m_inv,
-            compact_len,
-            TriangularPart::Lower,
-            0.0,
-        );
+        let status =
+            self.compact_m_solver
+                .compute(&compact_k, compact_len, TriangularPart::Lower, 0.0);
 
-        for r in m..compact_len {
-            for c in m..compact_len {
-                self.compact_m_inv[r * compact_len + c] *= self.theta;
-            }
+        if status != DecompositionStatus::Successful {
+            return Err(LbfgsError::MatrixFactorizationFailed);
         }
 
-        assert_eq!(
-            status,
-            DecompositionStatus::Successful,
-            "LimitedMemBfgsMat: BKLDLT factorization of K = M^-1 failed"
-        );
+        Ok(())
     }
 }
