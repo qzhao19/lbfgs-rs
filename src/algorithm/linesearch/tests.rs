@@ -4,7 +4,6 @@ use crate::algorithm::linesearch::backtracking::BacktrackingLineSearch;
 use crate::algorithm::linesearch::bracketing::BracketingLineSearch;
 use crate::algorithm::linesearch::linesearch::LineSearch;
 use crate::algorithm::objective::objective::Objective;
-use crate::infra::data::dataset::Dataset;
 use crate::infra::data::dense::DenseDataset;
 use crate::shared::exception::LbfgsError;
 use crate::shared::numeric::{FeatureType, LabelType, ScalarType};
@@ -79,7 +78,7 @@ fn build_iris_dataset() -> DenseDataset {
         x_data.push(petal_width[i]);
     }
 
-    DenseDataset::new(x_data, y, n, ncols, false).unwrap()
+    DenseDataset::new(x_data, y, n, ncols, false)
 }
 
 /// Quadratic objective:
