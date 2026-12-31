@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::shared::numeric::{FeatureType, LabelType};
@@ -19,6 +20,9 @@ pub trait Dataset {
     // Return i-th index
     fn y_row(&self, i: usize) -> LabelType;
 }
+
+/// Single-threaded shared ownership of a dataset
+pub type LocalDataset = Rc<dyn Dataset>;
 
 /// A dataset that can be shared by parallel objective
 pub type SharedDataset = Arc<dyn Dataset + Send + Sync>;
