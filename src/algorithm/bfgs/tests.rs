@@ -3,6 +3,7 @@ use std::cmp::Ordering;
 use super::breakpoint_min_heap::BreakpointMinHeap;
 use super::cauchy::{Bound, CauchySearch, VariableState};
 use super::matrix::LimitedMemBfgsMat;
+use crate::shared::exception::LbfgsError;
 use crate::shared::numeric::ScalarType;
 
 fn scalar(value: f64) -> ScalarType {
@@ -66,7 +67,9 @@ fn run_cauchy(
     let mut xcp = vec![scalar(99.0); x.len()];
     let mut c = vec![scalar(7.0); 2 * bfgs.num_corrections()];
 
-    search.generalized_cauchy_point(bfgs, bounds, x, g, proj_grad_norm, state, &mut xcp, &mut c);
+    search
+        .generalized_cauchy_point(bfgs, bounds, x, g, proj_grad_norm, state, &mut xcp, &mut c)
+        .expect("test Cauchy model must have positive finite curvature");
 
     (xcp, c)
 }
@@ -697,7 +700,8 @@ fn g01_zero_projected_gradient_returns_without_breakpoint_initialization() {
     let y = [scalar(1.0), scalar(1.0)];
 
     let mut bfgs = LimitedMemBfgsMat::<true>::new(1, 2);
-    bfgs.add_correction(&s, &y);
+    bfgs.add_correction(&s, &y)
+        .expect("test correction pair must have positive curvature");
 
     let mut search = CauchySearch::new(2, 1);
 
@@ -802,7 +806,8 @@ fn g03_unbounded_with_correction_matches_independent_compact_model() {
     let y = [scalar(1.0), scalar(0.0)];
 
     let mut bfgs = LimitedMemBfgsMat::<true>::new(1, 2);
-    bfgs.add_correction(&s, &y);
+    bfgs.add_correction(&s, &y)
+        .expect("test correction pair must have positive curvature");
 
     assert_eq!(bfgs.num_corrections(), 1);
     assert_cauchy_close(bfgs.theta(), scalar(1.0));
@@ -1411,6 +1416,29 @@ fn g16_correction_unbounded_tail_uses_post_activation_model() {
     assert_cauchy_slice_close(&c, &dense_w_transpose(&w, &xcp));
 }
 
+#[test]
+fn g17_bfgs_rejects_invalid_curvature_before_mutating_history() {
+    let s = [scalar(1.0), scalar(0.0)];
+    let invalid_y = [
+        [scalar(0.0), scalar(0.0)],
+        [scalar(-1.0), scalar(0.0)],
+        [ScalarType::NAN, scalar(0.0)],
+    ];
+
+    for y in invalid_y {
+        let mut bfgs = LimitedMemBfgsMat::<true>::new(1, 2);
+
+        assert_eq!(
+            bfgs.add_correction(&s, &y),
+            Err(LbfgsError::InvalidCurvature)
+        );
+
+        // Validation must happen before committing the correction pair.
+        assert_eq!(bfgs.num_corrections(), 0);
+        assert_cauchy_close(bfgs.theta(), scalar(1.0));
+    }
+}
+
 /// Compare against the standalone Fortran reference in `ref/Cauchy.f`.
 ///
 /// The fixture has B = theta*I (col=ncorr=0) and theta=1/2. Its three
@@ -1430,7 +1458,7 @@ fn g16_correction_unbounded_tail_uses_post_activation_model() {
 /// xcp=[0.5,-0.75,2,2,2], d=[0,0,1,1,0], and
 /// iwhere=[2,1,0,-1,3].
 #[test]
-fn g17_fortran_cauchy_golden_mixed_bounds_and_intermediate_stop() {
+fn g18_fortran_cauchy_golden_mixed_bounds_and_intermediate_stop() {
     let x = [
         scalar(0.0),
         scalar(0.0),
