@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crate::shared::numeric::{FeatureType, LabelType};
 
 /// Read-only view of a training dataset
@@ -17,3 +19,6 @@ pub trait Dataset {
     // Return i-th index
     fn y_row(&self, i: usize) -> LabelType;
 }
+
+/// A dataset that can be shared by parallel objective
+pub type SharedDataset = Arc<dyn Dataset + Send + Sync>;
