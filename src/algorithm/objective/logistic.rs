@@ -1,16 +1,14 @@
-use std::sync::Arc;
-
 use super::objective::Objective;
-use crate::infra::data::dataset::Dataset;
+use crate::infra::data::dataset::SharedDataset;
 use crate::infra::math::vec_ops::{vec_dot, vec_scale_inplace, vec_scaled_add_inplace};
 use crate::shared::numeric::{FeatureType, LabelType, ScalarType};
 
 pub(crate) struct LogLoss {
-    dataset: Arc<dyn Dataset>,
+    dataset: SharedDataset,
 }
 
 impl LogLoss {
-    pub fn new(dataset: Arc<dyn Dataset>) -> Self {
+    pub(crate) fn new(dataset: SharedDataset) -> Self {
         Self { dataset }
     }
 
@@ -65,7 +63,7 @@ impl Objective for LogLoss {
 
             // acc_loss += loss
             loss += self.evaluate(y_hat, y_true);
-            let dloss: ScalarType = self.derivate(y_hat, y_true);
+            let dloss = self.derivate(y_hat, y_true);
 
             // grad += dloss * x
             vec_scaled_add_inplace(&row_buf, dloss, grad);

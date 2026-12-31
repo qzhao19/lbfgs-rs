@@ -1,9 +1,8 @@
-use std::sync::Arc;
-
 use super::logistic::LogLoss;
 use super::objective::Objective;
 
-use crate::infra::data::dense::DenseDataset;
+use crate::infra::data::dataset::SharedDataset;
+use crate::infra::data::dense::create_shared_dataset;
 use crate::shared::numeric::{FeatureType, LabelType, ScalarType};
 
 // ── helpers ──
@@ -52,20 +51,21 @@ fn iris_tolerance() -> ScalarType {
     }
 }
 
-/// Build a dataset from explicit rows.
-fn make_dataset(x_rows: &[&[FeatureType]], y: &[LabelType]) -> Arc<DenseDataset> {
+/// Build a dataset from explicit rows
+fn make_dataset(x_rows: &[&[FeatureType]], y: &[LabelType]) -> SharedDataset {
     let ncols = x_rows[0].len();
     let nrows = x_rows.len();
     let mut x_data = Vec::with_capacity(nrows * ncols);
+
     for row in x_rows {
         x_data.extend_from_slice(row);
     }
 
-    Arc::new(DenseDataset::new(x_data, y.to_vec(), nrows, ncols, false).unwrap())
+    create_shared_dataset(x_data, y.to_vec(), nrows, ncols, false)
 }
 
 /// Build the Iris binary classification dataset.
-fn build_iris_dataset() -> Arc<DenseDataset> {
+fn build_iris_dataset() -> SharedDataset {
     // Feature 0: sepal_length (150 values, column-major in C++ source)
     let sepal_length: &[FeatureType] = &[
         5.1, 4.9, 4.7, 4.6, 5.0, 5.4, 4.6, 5.0, 4.4, 4.9, 5.4, 4.8, 4.8, 4.3, 5.8, 5.7, 5.4, 5.1,
@@ -131,7 +131,7 @@ fn build_iris_dataset() -> Arc<DenseDataset> {
         x_data.push(petal_width[i]);
     }
 
-    Arc::new(DenseDataset::new(x_data, y, n, ncols, false).unwrap())
+    create_shared_dataset(x_data, y, n, ncols, false)
 }
 
 // T4 — evaluate_with_gradient integration
