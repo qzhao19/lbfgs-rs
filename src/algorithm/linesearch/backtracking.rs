@@ -8,14 +8,14 @@ use crate::shared::parameter::{LineSearchCondition, LineSearchParam};
 
 pub(crate) struct BacktrackingLineSearch {
     /// Objective function
-    pub objective: Box<dyn Objective>,
+    objective: Box<dyn Objective>,
 
     /// Linesearch hyperparameters
-    pub linesearch_params: LineSearchParam,
+    linesearch_params: LineSearchParam,
 }
 
 impl BacktrackingLineSearch {
-    pub fn new(objective: Box<dyn Objective>, linesearch_params: LineSearchParam) -> Self {
+    pub(crate) fn new(objective: Box<dyn Objective>, linesearch_params: LineSearchParam) -> Self {
         Self {
             objective,
             linesearch_params,
