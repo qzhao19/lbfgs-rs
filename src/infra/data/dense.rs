@@ -1,6 +1,7 @@
+use std::rc::Rc;
 use std::sync::Arc;
 
-use super::dataset::{Dataset, SharedDataset};
+use super::dataset::{Dataset, LocalDataset, SharedDataset};
 use crate::shared::numeric::{FeatureType, LabelType};
 
 pub(crate) struct DenseDataset {
@@ -16,7 +17,7 @@ pub(crate) struct DenseDataset {
 
 impl DenseDataset {
     /// Use Vec to contruct dataset
-    pub fn new(
+    pub(crate) fn new(
         x_data: Vec<FeatureType>,
         y_data: Vec<LabelType>,
         nrows: usize,
@@ -58,13 +59,13 @@ impl DenseDataset {
     }
 
     #[inline]
-    pub fn x_row(&self, i: usize) -> &[FeatureType] {
+    pub(crate) fn x_row(&self, i: usize) -> &[FeatureType] {
         debug_assert!(i < self.nrows, "row index {} out of range", i);
         return &self.x_data[i * self.ncols..(i + 1) * self.ncols];
     }
 
     #[inline]
-    pub fn x_col(&self, j: usize) -> Vec<FeatureType> {
+    pub(crate) fn x_col(&self, j: usize) -> Vec<FeatureType> {
         debug_assert!(j < self.ncols, "column index {} out of range", j);
         match &self.x_col_cache {
             Some(cache) => cache[j * self.nrows..(j + 1) * self.nrows].to_vec(),
@@ -80,12 +81,12 @@ impl DenseDataset {
 
     /// Fill buffer with the i-th feature row
     #[inline]
-    pub fn fill_x_row(&self, i: usize, buf: &mut [FeatureType]) {
+    pub(crate) fn fill_x_row(&self, i: usize, buf: &mut [FeatureType]) {
         buf.copy_from_slice(self.x_row(i));
     }
 
     #[inline]
-    pub fn fill_x_col(&self, j: usize, buf: &mut [FeatureType]) {
+    pub(crate) fn fill_x_col(&self, j: usize, buf: &mut [FeatureType]) {
         debug_assert!(j < self.ncols, "column index {} out of range", j);
         match &self.x_col_cache {
             Some(cache) => {
@@ -100,24 +101,28 @@ impl DenseDataset {
     }
 
     #[inline]
-    pub fn y_row(&self, i: usize) -> LabelType {
+    pub(crate) fn y_row(&self, i: usize) -> LabelType {
         debug_assert!(i < self.nrows, "row index {} out of range", i);
         self.y_data[i]
     }
 
-    pub fn x_data(&self) -> &[FeatureType] {
+    pub(crate) fn x_data(&self) -> &[FeatureType] {
         return &self.x_data;
     }
-    pub fn y_data(&self) -> &[LabelType] {
+
+    pub(crate) fn y_data(&self) -> &[LabelType] {
         return &self.y_data;
     }
-    pub fn nrows(&self) -> usize {
+
+    pub(crate) fn nrows(&self) -> usize {
         return self.nrows;
     }
-    pub fn ncols(&self) -> usize {
+
+    pub(crate) fn ncols(&self) -> usize {
         return self.ncols;
     }
-    pub fn is_cache_enabled(&self) -> bool {
+
+    pub(crate) fn is_cache_enabled(&self) -> bool {
         return self.x_col_cache.is_some();
     }
 }
@@ -157,8 +162,25 @@ fn build_col_cache(x_data: &[FeatureType], nrows: usize, ncols: usize) -> Vec<Fe
     return cache;
 }
 
+/// Construct a dense dataset to a single thread
+pub fn create_local_dataset(
+    x_data: Vec<FeatureType>,
+    y_data: Vec<LabelType>,
+    nrows: usize,
+    ncols: usize,
+    enable_col_cache: bool,
+) -> LocalDataset {
+    Rc::new(DenseDataset::new(
+        x_data,
+        y_data,
+        nrows,
+        ncols,
+        enable_col_cache,
+    ))
+}
+
 /// Construct the default dense dataset behind the `Dataset` trait
-pub fn create_dense_dataset(
+pub fn create_shared_dataset(
     x_data: Vec<FeatureType>,
     y_data: Vec<LabelType>,
     nrows: usize,
