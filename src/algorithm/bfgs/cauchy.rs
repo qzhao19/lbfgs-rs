@@ -1,7 +1,8 @@
-use super::matrix::LimitedMemBfgsMat;
 use super::breakpoint_min_heap::BreakpointMinHeap;
+use super::matrix::LimitedMemBfgsMat;
 
 use crate::infra::math::vec_ops::{vec_dot, vec_norm2, vec_scaled_add_inplace};
+use crate::shared::exception::LbfgsError;
 use crate::shared::numeric::ScalarType;
 
 /// Box constraint for L-BFGS-B
@@ -115,7 +116,7 @@ impl CauchySearch {
         state: &mut [VariableState],
         xcp: &mut [ScalarType],
         c: &mut [ScalarType],
-    ) {
+    ) -> Result<(), LbfgsError> {
         let n = x.len();
         let theta = bfgs.theta();
         let ncorr = bfgs.num_corrections();
@@ -133,7 +134,7 @@ impl CauchySearch {
 
         // zero projected gradient => GCP = x
         if proj_grad_norm <= 0.0 {
-            return;
+            return Ok(());
         }
 
         // 1. classify variables and construct breakpoint
@@ -142,7 +143,7 @@ impl CauchySearch {
         // No finite breakpoint and no nonzero unbounded directio
         let n_bkpts = self.bkpt_heap.len();
         if n_bkpts == 0 && path_bounded {
-            return;
+            return Ok(());
         }
 
         // 2. initialize quadratic-model derivatives
@@ -152,14 +153,13 @@ impl CauchySearch {
         let fpp_init = fpp;
         let fpp_floor = (fpp_init * ScalarType::EPSILON).max(ScalarType::MIN_POSITIVE);
 
-        debug_assert!(
-            fpp_init.is_finite() && fpp_init > 0.0,
-            "the initial Cauchy segment must have finite positive curvature"
-        );
+        if !fpp_init.is_finite() || fpp_init <= 0.0 {
+            return Err(LbfgsError::InvalidCurvature);
+        }
 
         let mut delta_min = -fp / fpp;
 
-        // Check whether the stationary point is outside the current interval
+        // 3. Check whether the stationary point is outside the current interval
         while !self.bkpt_heap.is_empty() && delta_min >= iu - il {
             let delta = iu - il;
 
@@ -182,7 +182,7 @@ impl CauchySearch {
 
             // Check all coordinates reached their bound
             if path_bounded && self.bkpt_heap.is_empty() {
-                return;
+                return Ok(());
             }
 
             let g_at_bkpt = -d_at_bkpt;
@@ -242,6 +242,8 @@ impl CauchySearch {
 
         // xcp <- xcp + tfinal*d for every coordinate
         vec_scaled_add_inplace(&self.d, tfinal, xcp);
+
+        Ok(())
     }
 
     fn initialize_bkpts_and_states(
@@ -338,7 +340,7 @@ impl CauchySearch {
             let p = &self.w_t_d[..compact_len];
             let mp = &mut self.v[..compact_len];
 
-            // K = M^{-1}, solving K * mp = p gives mp = M * p
+            // K = M^{-1}, solving K * mp = p, mp = M * p
             bfgs.apply_mv(p, mp);
             fpp -= vec_dot(p, mp);
         }
