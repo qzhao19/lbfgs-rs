@@ -329,11 +329,11 @@ mod cases {
         assert!(fix.stepsize < 1e6);
     }
 
-    /// Backtracking-only: dec_factor=1.0 freezes step → max iters.
-    /// Bracketing ignores dec_factor and bisects → succeeds.
-    pub fn a04_no_shrink_diverges_backtracking(ls: &mut dyn LineSearch) {
+    /// Backtracking-only: dec_factor = 1.0 cannot shrink the trial step and
+    /// violates the parameter contract. Bracketing does not use dec_factor.
+    pub fn a04_invalid_dec_factor_rejected_backtracking(ls: &mut dyn LineSearch) {
         let mut fix = SearchFixture::new(vec![10.0, 0.0], vec![-1.0, 0.0], 20.0, 1);
-        assert_eq!(fix.run(ls), Err(LbfgsError::MaximumLineSearchIteration));
+        assert_eq!(fix.run(ls), Err(LbfgsError::InvalidDecFactor));
     }
 
     pub fn a04_bisect_succeeds_bracketing(ls: &mut dyn LineSearch) {
@@ -353,25 +353,12 @@ mod cases {
         assert_eq!(fix.run(ls), Ok(1));
     }
 
-    /// ftol = 1.0 makes the Armijo threshold unreachable in exact
-    /// arithmetic (fx - (fx_init + t·ftol·dg_init) = t²/2 > 0), so the
-    /// loop shrinks until fp rounding equates the two sides — at the same
-    /// precision-dependent point as c05 (count = 10 in f32, ≈ 25 in f64).
-    pub fn a06_strict_ftol(ls: &mut dyn LineSearch) {
+    /// ftol = 1.0 is outside the Armijo parameter domain 0 < ftol < 1.
+    /// Do not rely on floating-point rounding to turn this invalid setup into
+    /// an apparently successful line search.
+    pub fn a06_invalid_ftol_rejected(ls: &mut dyn LineSearch) {
         let mut fix = SearchFixture::new(vec![10.0, 0.0], vec![-1.0, 0.0], 1.0, 1);
-        let result = fix.run(ls);
-        assert!(
-            result.is_ok(),
-            "expected Ok due to fp rounding, got {:?}",
-            result
-        );
-        let count = result.unwrap();
-        assert!(count > 5, "expected repeated shrinks, got count={}", count);
-        assert!(
-            fix.stepsize < 0.1,
-            "stepsize should be shrunk well below 1.0"
-        );
-        assert!(fix.fx.is_finite());
+        assert_eq!(fix.run(ls), Err(LbfgsError::InvalidParameters));
     }
 
     // ── Wolfe ──
@@ -397,9 +384,10 @@ mod cases {
         assert_eq!(fix.stepsize, 10.0);
     }
 
-    pub fn w04_wolfe_zero_degenerate(ls: &mut dyn LineSearch) {
+    /// wolfe = 0.0 violates the configured Wolfe parameter domain.
+    pub fn w04_zero_wolfe_rejected(ls: &mut dyn LineSearch) {
         let mut fix = SearchFixture::new(vec![10.0, 0.0], vec![-1.0, 0.0], 1.0, 1);
-        assert_eq!(fix.run(ls), Ok(5));
+        assert_eq!(fix.run(ls), Err(LbfgsError::InvalidWolfe));
     }
 
     pub fn w05_lenient_wolfe(ls: &mut dyn LineSearch) {
@@ -410,9 +398,18 @@ mod cases {
 
     // ── Bounds ──
 
-    pub fn b01_below_min_but_satisfies(ls: &mut dyn LineSearch) {
+    /// An initial step strictly below min_stepsize is rejected before any
+    /// objective evaluation, regardless of whether it would satisfy Armijo.
+    pub fn b01_initial_step_below_min_rejected(ls: &mut dyn LineSearch) {
         let mut fix = SearchFixture::new(vec![10.0, 0.0], vec![-1.0, 0.0], 1e-6, 1);
-        assert_eq!(fix.run(ls), Ok(1));
+
+        assert_eq!(fix.run(ls), Err(LbfgsError::MinimumStep));
+
+        // Entry validation must not change the caller's state.
+        assert_eq!(fix.stepsize, 1e-6);
+        assert_eq!(fix.x, vec![0.0, 0.0]);
+        assert_eq!(fix.g, vec![0.0, 0.0]);
+        assert_eq!(fix.fx, 50.0);
     }
 
     pub fn b02_below_min_and_fails(ls: &mut dyn LineSearch) {
@@ -440,9 +437,11 @@ mod cases {
         assert_eq!(fix.run(ls), Ok(1));
     }
 
-    pub fn b06b_max_iters_zero_fails(ls: &mut dyn LineSearch) {
+    /// A zero iteration budget is an invalid configuration, not an exhausted
+    /// valid line-search budget.
+    pub fn b06b_zero_max_iters_rejected(ls: &mut dyn LineSearch) {
         let mut fix = SearchFixture::new(vec![10.0, 0.0], vec![-1.0, 0.0], 20.0, 1);
-        assert_eq!(fix.run(ls), Err(LbfgsError::MaximumLineSearchIteration));
+        assert_eq!(fix.run(ls), Err(LbfgsError::InvalidMaxLineSearchIters));
     }
 
     pub fn b07_large_max_searches(ls: &mut dyn LineSearch) {
@@ -609,7 +608,7 @@ macro_rules! linesearch_suite {
                     // Divergence point: backtracking freezes; bracketing bisects.
                     match $algo {
                         Algo::Backtracking => {
-                            cases::a04_no_shrink_diverges_backtracking(ls.as_mut());
+                            cases::a04_invalid_dec_factor_rejected_backtracking(ls.as_mut());
                         }
                         Algo::Bracketing => {
                             cases::a04_bisect_succeeds_bracketing(ls.as_mut());
@@ -623,10 +622,10 @@ macro_rules! linesearch_suite {
                     cases::a05_lenient_ftol(make(params).as_mut());
                 }
                 #[test]
-                fn a06_strict_ftol() {
+                fn a06_invalid_ftol_rejected() {
                     let mut params = default_params(LineSearchCondition::Armijo);
                     params.ftol = 1.0;
-                    cases::a06_strict_ftol(make(params).as_mut());
+                    cases::a06_invalid_ftol_rejected(make(params).as_mut());
                 }
             }
 
@@ -653,10 +652,10 @@ macro_rules! linesearch_suite {
                     cases::w03_wolfe_satisfied_immediately(make(params).as_mut());
                 }
                 #[test]
-                fn w04_wolfe_zero_degenerate() {
+                fn w04_zero_wolfe_rejected() {
                     let mut params = default_params(LineSearchCondition::Wolfe);
                     params.wolfe = 0.0;
-                    cases::w04_wolfe_zero_degenerate(make(params).as_mut());
+                    cases::w04_zero_wolfe_rejected(make(params).as_mut());
                 }
                 #[test]
                 fn w05_lenient_wolfe() {
@@ -671,10 +670,10 @@ macro_rules! linesearch_suite {
                 use super::*;
 
                 #[test]
-                fn b01_below_min_but_satisfies() {
+                fn b01_initial_step_below_min_rejected() {
                     let mut params = default_params(LineSearchCondition::Armijo);
                     params.min_stepsize = 1e-5;
-                    cases::b01_below_min_but_satisfies(make(params).as_mut());
+                    cases::b01_initial_step_below_min_rejected(make(params).as_mut());
                 }
                 #[test]
                 fn b02_below_min_and_fails() {
@@ -707,10 +706,10 @@ macro_rules! linesearch_suite {
                     cases::b06a_max_searches_zero_satisfies(make(params).as_mut());
                 }
                 #[test]
-                fn b06b_max_iters_zero_fails() {
+                fn b06b_zero_max_iters_rejected() {
                     let mut params = default_params(LineSearchCondition::Armijo);
                     params.max_linesearch_iters = 0;
-                    cases::b06b_max_iters_zero_fails(make(params).as_mut());
+                    cases::b06b_zero_max_iters_rejected(make(params).as_mut());
                 }
                 #[test]
                 fn b07_large_max_searches() {
