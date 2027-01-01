@@ -1,10 +1,10 @@
-use super::linesearch::LineSearch;
+use super::linesearch::{validate_search_params, LineSearch};
 
 use crate::algorithm::objective::objective::Objective;
 use crate::infra::math::vec_ops::{vec_dot, vec_scaled_add};
 use crate::shared::exception::LbfgsError;
 use crate::shared::numeric::{FeatureType, ScalarType};
-use crate::shared::parameter::{LineSearchCondition, LineSearchParam};
+use crate::shared::parameter::{LineSearchCondition, LineSearchParam, LineSearchPolicy};
 
 pub(crate) struct BacktrackingLineSearch {
     /// Objective function
@@ -34,23 +34,31 @@ impl LineSearch for BacktrackingLineSearch {
         fx: &mut ScalarType,
         stepsize: &mut ScalarType,
     ) -> Result<usize, LbfgsError> {
-        // step must be positive
-        if *stepsize <= 0.0 {
-            return Err(LbfgsError::InvalidParameters);
-        }
-
-        // fx_init = loss at xp;
+        // fx_init = loss at xp
         // dg_init = directional derivative along d at xp
         let fx_init = *fx;
         let dg_init = vec_dot(d, gp);
 
-        // Search direction must decrease the objective
-        if dg_init > 0.0 {
-            return Err(LbfgsError::IncreaseGradient);
-        }
+        validate_search_params(
+            LineSearchPolicy::Backtracking,
+            &self.linesearch_params,
+            fx_init,
+            dg_init,
+            *stepsize,
+        )?;
 
-        // Tolerance threshold: the minimum descent
-        let dg_test = self.linesearch_params.ftol * dg_init;
+        let params = self.linesearch_params;
+        let ftol = params.ftol;
+        let wolfe = params.wolfe;
+        let min_stepsize = params.min_stepsize;
+        let max_stepsize = params.max_stepsize;
+        let max_ls_iters = params.max_linesearch_iters;
+        let dec_factor = params.dec_factor;
+        let inc_factor = params.inc_factor;
+        let condition = params.condition;
+
+        let armijo_threshold = ftol * dg_init;
+        let wolfe_threshold = wolfe * dg_init;
 
         let mut count: usize = 0;
         loop {
@@ -60,31 +68,29 @@ impl LineSearch for BacktrackingLineSearch {
             // Compute loss and gradient at the new x.
             *fx = self.objective.evaluate_with_gradient(x, g);
 
-            // Increment iteration
             count += 1;
 
             // Armijo / (strong) Wolfe condition logic
-            let width: ScalarType = if *fx > fx_init + *stepsize * dg_test {
+            let width: ScalarType = if *fx > fx_init + *stepsize * armijo_threshold {
                 // If Armijo condition not satisfied
-                self.linesearch_params.dec_factor
+                dec_factor
             } else {
-                if self.linesearch_params.condition == LineSearchCondition::Armijo {
+                if condition == LineSearchCondition::Armijo {
                     return Ok(count);
                 }
 
-                // Compute derivative at new x
                 let dg = vec_dot(d, g);
-                if dg < self.linesearch_params.wolfe * dg_init {
-                    // Wolfe condition not satisfied - grow step
-                    self.linesearch_params.inc_factor
+                if dg < wolfe_threshold {
+                    // Wolfe condition not satisfied: grow step
+                    inc_factor
                 } else {
-                    if self.linesearch_params.condition == LineSearchCondition::Wolfe {
+                    if condition == LineSearchCondition::Wolfe {
                         return Ok(count);
                     }
 
-                    if dg > -self.linesearch_params.wolfe * dg_init {
-                        // Strong Wolfe not satisfied - shrink step
-                        self.linesearch_params.dec_factor
+                    if dg > -wolfe_threshold {
+                        // Strong Wolfe not satisfied: shrink step
+                        dec_factor
                     } else {
                         // Both Armijo and (strong) Wolfe satisfied
                         return Ok(count);
@@ -92,19 +98,22 @@ impl LineSearch for BacktrackingLineSearch {
                 }
             };
 
-            // Bounds checks
-            if *stepsize < self.linesearch_params.min_stepsize {
-                return Err(LbfgsError::MinimumStep);
-            }
-            if *stepsize > self.linesearch_params.max_stepsize {
-                return Err(LbfgsError::MaximumStep);
-            }
-            if count >= self.linesearch_params.max_linesearch_iters {
+            if count >= max_ls_iters {
                 return Err(LbfgsError::MaximumLineSearchIteration);
             }
 
+            let next_stepsize = *stepsize * width;
+
+            if !next_stepsize.is_finite() || next_stepsize > max_stepsize {
+                return Err(LbfgsError::MaximumStep);
+            }
+
+            if next_stepsize < min_stepsize {
+                return Err(LbfgsError::MinimumStep);
+            }
+
             // Update step size for next iteration
-            *stepsize *= width;
+            *stepsize = next_stepsize;
         }
     }
 }
