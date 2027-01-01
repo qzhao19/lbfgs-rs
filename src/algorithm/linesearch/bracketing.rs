@@ -1,10 +1,10 @@
-use super::linesearch::LineSearch;
+use super::linesearch::{validate_search_params, LineSearch};
 
 use crate::algorithm::objective::objective::Objective;
 use crate::infra::math::vec_ops::{vec_dot, vec_scaled_add};
 use crate::shared::exception::LbfgsError;
 use crate::shared::numeric::{FeatureType, ScalarType};
-use crate::shared::parameter::{LineSearchCondition, LineSearchParam};
+use crate::shared::parameter::{LineSearchCondition, LineSearchParam, LineSearchPolicy};
 
 pub(crate) struct BracketingLineSearch {
     /// Objective function
@@ -34,27 +34,33 @@ impl LineSearch for BracketingLineSearch {
         fx: &mut ScalarType,
         stepsize: &mut ScalarType,
     ) -> Result<usize, LbfgsError> {
-        // step must be positive
-        if *stepsize <= 0.0 {
-            return Err(LbfgsError::InvalidParameters);
-        }
-
-        // fx_init = loss at xp;
+        // fx_init = loss at xp
         // dg_init = directional derivative along d at xp
         let fx_init = *fx;
         let dg_init = vec_dot(d, gp);
 
-        // search direction must decrease the objective
-        if dg_init > 0.0 {
-            return Err(LbfgsError::IncreaseGradient);
-        }
+        validate_search_params(
+            LineSearchPolicy::Bracketing,
+            &self.linesearch_params,
+            fx_init,
+            dg_init,
+            *stepsize,
+        )?;
 
-        // Tolerance threshold: the minimum descent
-        let dg_test = self.linesearch_params.ftol * dg_init;
+        let params = self.linesearch_params;
+        let ftol = params.ftol;
+        let wolfe = params.wolfe;
+        let min_stepsize = params.min_stepsize;
+        let max_stepsize = params.max_stepsize;
+        let max_ls_iters = params.max_linesearch_iters;
+        let condition = params.condition;
 
-        // Bracketing interval [stepsize_lo, stepsize_hi]
-        let mut stepsize_hi = ScalarType::INFINITY;
+        let armijo_threshold = ftol * dg_init;
+        let wolfe_threshold = wolfe * dg_init;
+
+        // Bracketing interval
         let mut stepsize_lo = 0.0;
+        let mut stepsize_hi = ScalarType::INFINITY;
 
         let mut count = 0usize;
         loop {
@@ -68,26 +74,26 @@ impl LineSearch for BracketingLineSearch {
             count += 1;
 
             // Armijo / Wolfe condition logic
-            if *fx > fx_init + *stepsize * dg_test {
+            if *fx > fx_init + *stepsize * armijo_threshold {
                 // Armijo condition not satisfied: step too large, shrink upper bound
                 stepsize_hi = *stepsize
             } else {
-                if self.linesearch_params.condition == LineSearchCondition::Armijo {
+                if condition == LineSearchCondition::Armijo {
                     return Ok(count);
                 }
 
                 let dg = vec_dot(d, g);
-                if dg < self.linesearch_params.wolfe * dg_init {
-                    // Wolfe condition not satisfied - step too small, raise lower bound
+                if dg < wolfe_threshold {
+                    // Wolfe condition not satisfied: step too small, raise lower bound
                     stepsize_lo = *stepsize;
                 } else {
-                    if self.linesearch_params.condition == LineSearchCondition::Wolfe {
+                    if condition == LineSearchCondition::Wolfe {
                         return Ok(count);
                     }
 
                     // Check strong wolfe condition
-                    if dg > -self.linesearch_params.wolfe * dg_init {
-                        // Strong Wolfe not satisfied - step too large, shrink upper bound
+                    if dg > -wolfe_threshold {
+                        // Strong Wolfe not satisfied: step too large, shrink upper bound
                         stepsize_hi = *stepsize;
                     } else {
                         // Both Armijo and (strong) Wolfe satisfied
@@ -96,24 +102,27 @@ impl LineSearch for BracketingLineSearch {
                 }
             }
 
-            // Bounds checks
-            if *stepsize < self.linesearch_params.min_stepsize {
-                return Err(LbfgsError::MinimumStep);
-            }
-            if *stepsize > self.linesearch_params.max_stepsize {
-                return Err(LbfgsError::MaximumStep);
-            }
-            if count >= self.linesearch_params.max_linesearch_iters {
+            if count >= max_ls_iters {
                 return Err(LbfgsError::MaximumLineSearchIteration);
             }
 
             // Update step size: double while the upper bound is still +INF,
-            // otherwise bisect the bracketing interval.
-            *stepsize = if stepsize_hi.is_infinite() {
+            // otherwise bisect the bracketing interval
+            let step = if stepsize_hi.is_infinite() {
                 2.0 * *stepsize
             } else {
                 (stepsize_lo + stepsize_hi) * 0.5
             };
+
+            // Bounds checks
+            if step < min_stepsize {
+                return Err(LbfgsError::MinimumStep);
+            }
+            if step > max_stepsize {
+                return Err(LbfgsError::MaximumStep);
+            }
+
+            *stepsize = step;
         }
     }
 }
