@@ -371,7 +371,7 @@ mod numeric_precision {
     fn t6_2_f32_exact_roundtrip() {
         let values: Vec<f32> = vec![1.0, -0.5, 1e-7, 0.0];
         let n = values.len();
-        let ds = DenseDataset::new(values.clone(), values.clone(), n, 1, false).unwrap();
+        let ds = DenseDataset::new(values.clone(), values.clone(), n, 1, false);
         for i in 0..n {
             assert!((ds.x_row(i)[0] - values[i]).abs() < 1e-6);
         }
